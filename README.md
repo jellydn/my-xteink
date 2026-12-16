@@ -11,6 +11,7 @@ Inspired by [Learn in Public](https://learninpublic.org/) and [my-ai-tools](http
 - Device: XTEINK X4 Classic (X4C), on the way.
 - Firmware: not yet tested.
 - Host: macOS.
+- Reference device: jailbroken Kindle Paperwhite 4, firmware 5.18.1 (comparison only).
 
 ## Knowledge base
 
@@ -18,10 +19,10 @@ Inspired by [Learn in Public](https://learninpublic.org/) and [my-ai-tools](http
 |---|---|
 | Getting started | [Setup checklist](docs/getting-started.md) |
 | Firmware | [Comparison](docs/firmware-comparison.md) · [Recovery](docs/flashing-and-recovery.md) |
-| Reading | [Book management](docs/book-management.md) · [Typography](docs/fonts-and-typography.md) |
+| Reading | [Book management](docs/book-management.md) · [Typography](docs/fonts-and-typography.md) · [Reading workflow](docs/reading-workflow.md) · [Amazon-independent reading](docs/amazon-free-reading.md) |
 | Configuration | [Portable configs](configs/README.md) |
-| Experiments | [Battery](experiments/battery-life.md) · [Performance](experiments/reading-performance.md) |
-| Resources | [Firmware](resources/firmware.md) · [Community](resources/community.md) |
+| Experiments | [Battery](experiments/battery-life.md) · [Performance](experiments/reading-performance.md) · [Device comparison](experiments/device-comparison.md) |
+| Resources | [Firmware](resources/firmware.md) · [Community](resources/community.md) · [Kindle firmware](resources/kindle-firmware.md) |
 | Journal | [Getting started — 2026-12-13](journal/2026-12-13-getting-started.md) |
 | Automation | [Scripts](scripts/README.md) |
 
