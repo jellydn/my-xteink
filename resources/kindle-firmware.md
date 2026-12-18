@@ -9,7 +9,7 @@ Research checked 2026-12-17. Reference hardware: jailbroken Kindle Paperwhite 4 
 | [Ponder](https://forge.solarcene.community/smallsolar/Ponder_installation) | Alternative Linux OS and kernel, retains original first-stage bootloader | Developed on PW3; PW4 support not established | Research only |
 | [Verso](https://github.com/ShaderCompilation/Verso) | Alternative reader, not full firmware | 0.6.2 runs from the stock UI; its launcher fails under Inkwell ([#102](https://github.com/ShaderCompilation/Verso/issues/102)) | Good on the stock UI; asked upstream about a replacement home screen |
 | [KOReader](https://github.com/koreader/koreader) | Alternative reader | Was installed; removed 2026-12-17 | Dropped as a baseline; the subjective impression that it felt slow was never measured |
-| [CrossPoint](https://github.com/chamnit/crosspoint-kindle) | Alternative reader (kindle port) | v0.3.2 runs under Inkwell but freezes when launched from the stock UI ([#10](https://github.com/chamnit/crosspoint-kindle/issues/10)) | Watch upstream; not usable as a daily reader yet |
+| [CrossPoint](https://github.com/chamnit/crosspoint-kindle) | Alternative reader (kindle port) | Runs under Inkwell; build 1df1b8d (2026-12-17) also starts from the stock UI ([#10](https://github.com/chamnit/crosspoint-kindle/issues/10)) | Usable now; the X4C is still the reference device for it |
 
 Inkwell upstream documents returning to the stock UI, disabling the boot hook and uninstalling. Review the release-specific instructions and recovery limitations before changing the device. A file backup is not a complete firmware backup. Do not downgrade, reset, or flash unrelated model images to make a candidate fit.
 
