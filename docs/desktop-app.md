@@ -1,14 +1,17 @@
-# Desktop app: detect, back up and restore the X4
+# Desktop app: detect, back up, restore and flash XTEINK readers
 
-`app/` holds a Rust desktop app for the XTEINK X4 (ESP32-C3) running CrossPoint or CrossInk. It
-finds the reader over USB, shows its chip, MAC and flash size, takes a verified full-flash
-backup, and restores that backup. It uses the [`espflash`](https://crates.io/crates/espflash)
+`app/` holds a Rust desktop app for the XTEINK X4 family: the X4 (ESP32-C3), the X4 Classic and
+the X4 Pro (both ESP32-S3). It was built and tested against an X4 Classic. It finds the reader
+over USB, shows its chip, MAC and flash size, takes a verified full-flash backup, restores that
+backup, and installs firmware. It uses the [`espflash`](https://crates.io/crates/espflash)
 crate, so you do not need Python or esptool. The UI uses [Rune](https://github.com/anomalyco/rune).
 macOS is the main host. Linux builds too.
 
-Status: Phases 1 to 3 are done. Unit tests and headless UI snapshots pass. Rescan and Read chip info
-were tested on a real X4 Classic (esp32s3 v0.2, 16 MiB, USB ID 303A:1001) on 2026-12-20. **Backup,
-restore and firmware install are not yet tested on a real device.** Record the device model, hardware revision, firmware version and date of your first
+Status: Phases 1 to 3 are done. Unit tests and headless UI snapshots pass. On an X4 Classic
+(esp32s3 v0.2, 16 MiB, USB ID 303A:1001) on 2026-12-20, Rescan, Read chip info, Back up full flash
+and Install firmware (CrossInk RC-2) all worked; see the
+[install record](../experiments/x4c-crossink-rc2-install.md). **Restore is not yet tested on a
+real device, and nothing is tested on an X4 or X4 Pro.** Record the device model, hardware revision, firmware version and date of your first
 run in `experiments/` before you rely on a restore.
 
 ## Build and run
@@ -28,7 +31,8 @@ The first build downloads and compiles Rune, which takes several minutes.
 
 1. Connect the reader with a USB-C **data** cable and wake it.
 2. Click **Rescan**. The app lists USB serial ports. It selects the first port with the X4's USB
-   ID, `303A:1001`. That is the Espressif USB-Serial/JTAG controller built into the ESP32-C3.
+   ID, `303A:1001`. That is the Espressif USB-Serial/JTAG controller built into the ESP32-C3 and
+   ESP32-S3.
    Any ESP32 board with native USB has the same ID, so the chip read in step 3 is the real check.
 3. Click **Read chip info**. The app connects to the ROM loader and shows the chip, MAC and flash
    size. Connecting restarts the reader into download mode. It boots its firmware again after
@@ -98,8 +102,8 @@ Each backup is two files, named after the device MAC and the Unix time:
   "format": 1,
   "tool": "xteink-desktop 0.1.0",
   "created_unix": 1766200000,
-  "chip": "esp32c3",
-  "chip_revision": "v0.4",
+  "chip": "esp32s3",
+  "chip_revision": "v0.2",
   "mac": "AA:BB:CC:DD:EE:FF",
   "flash_size": 16777216,
   "image": "x4-aabbccddeeff-1766200000.bin",
@@ -149,11 +153,12 @@ Scenes: `detected`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`
 
 ## Known limits and open questions
 
-- Untested hypothesis: the stock X4 firmware may move USB away from the Serial/JTAG controller
-  shortly after boot. A community report says this happens on the X4 Pro. If **Read chip info**
-  times out, hold the documented boot key while you power on, then retry.
-- A full 16 MB read takes minutes. One community flasher reports about 25 minutes in a browser.
-  Keep the cable connected.
+- On the X4 Classic, stock firmware and CrossInk both keep USB on the Serial/JTAG controller, so
+  **Read chip info** works without a boot key. A community report says the X4 Pro may move USB
+  away after boot. If **Read chip info** times out, hold the documented boot key while you power
+  on, then retry.
+- A full 16 MiB backup took about 2 minutes on the X4 Classic. One community browser flasher
+  reports about 25 minutes. Keep the cable connected.
 - Secure download mode hides the MAC and blocks flash reads. The app reports this and stops.
 - espflash's `write_bins_to_flash` always resets the reader when it ends, so the app drives
   espflash's flash target itself. A loader command sent after such a reset waits forever:

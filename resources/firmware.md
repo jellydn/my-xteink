@@ -7,4 +7,4 @@ Research checked 2026-12-16.
 - [X4 Classic locked-device discussion](https://github.com/crosspoint-reader/crosspoint-reader/discussions/3769)
 - [Kindle firmware candidates](kindle-firmware.md) — comparison device only
 
-CrossPoint and CrossInk document X4 Classic support. No release has been validated on the incoming unit. See the [firmware comparison](../docs/firmware-comparison.md). Bloom compatibility remains unverified.
+CrossPoint and CrossInk document X4 Classic support. CrossInk v2.1.0-RC-2 is installed and running on this unit ([install record](../experiments/x4c-crossink-rc2-install.md)); CrossPoint is not validated here. See the [firmware comparison](../docs/firmware-comparison.md). Bloom compatibility remains unverified.

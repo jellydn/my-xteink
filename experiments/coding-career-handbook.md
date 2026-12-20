@@ -2,7 +2,7 @@
 
 Source: [EPUB download](https://learninpublic.org/the-coding-career-handbook.epub) · [Learn in Public](https://learninpublic.org/)
 
-Status: planned. X4 Classic has not arrived; EPUB availability and contents have not been independently verified. Download separately; do not commit the book.
+Status: planned. The X4 Classic is in hand and runs CrossInk `2.1.0-4eefdc6-RC`. EPUB availability and contents have not been independently verified. Download separately; do not commit the book.
 
 ## Test protocol
 
