@@ -92,7 +92,8 @@ what it will copy and waits for **Copy to card**.
 2. Click one of the add buttons:
    - **Add font…**: choose one family folder. It holds `.cpfont` packs, or static `.ttf`/`.otf`
      files on the X4 Classic and X4 Pro only. Do not mix the two kinds. The family goes to
-     `/.fonts/<Family>/`. Pick it in **Settings > Reader > Font Options > Font Family**.
+     `/.fonts/<Family>/`, or replaces an installed `/fonts/<Family>/` in place. Pick it in
+     **Settings > Reader > Font Options > Font Family**.
      `.ttf`/`.otf` needs the model chosen in the Device card first. Variable fonts (one file
      with many weights, such as Google Fonts' `Bitter[wght].ttf`) are refused, because the
      reader loads only static files.

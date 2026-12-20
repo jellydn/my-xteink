@@ -131,15 +131,16 @@ pub fn plan_font(root: &Path, family: &Path, model: Option<Model>) -> Result<Ins
             folder_name(variable)?
         )));
     }
-    // Both folders are read and merged; `.fonts` wins on a name clash.
-    let replaces = [".fonts", "fonts"]
+    // Both folders are read and merged; `.fonts` wins on a name clash. The new family goes into
+    // the folder it replaces, so `apply` removes the old files instead of leaving them behind.
+    let installed = [".fonts", "fonts"]
         .into_iter()
         .map(|dir| Path::new(dir).join(&name))
-        .find(|rel| root.join(rel).is_dir())
-        .map(|rel| format!("the installed family {}", rel.display()));
+        .find(|rel| root.join(rel).is_dir());
+    let replaces = installed.as_ref().map(|rel| format!("the installed family {}", rel.display()));
     Ok(Install {
         kind: Kind::Font,
-        dest: Path::new(".fonts").join(&name),
+        dest: installed.unwrap_or_else(|| Path::new(".fonts").join(&name)),
         files: fonts.into_iter().map(|p| (folder_name(&p).unwrap(), Source::File(p))).collect(),
         name,
         replaces,
@@ -325,6 +326,10 @@ mod tests {
         touch(&card.path().join("fonts/Literata/old.cpfont"), b"old");
         let plan = plan_font(card.path(), &packs, None).unwrap();
         assert_eq!(plan.replaces.as_deref(), Some("the installed family fonts/Literata"));
+        apply(card.path(), &plan).unwrap();
+        let left: Vec<_> = std::fs::read_dir(card.path().join("fonts/Literata")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["Literata_12.cpfont"], "the old family is replaced in place, not left beside a new copy");
+        assert!(!card.path().join(".fonts").exists());
     }
 
     #[test]
