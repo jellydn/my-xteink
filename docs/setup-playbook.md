@@ -22,7 +22,9 @@ Saved Wi-Fi means no password typing at boot. See [phone-first setup](phone-firs
 ## 3. Two reading profiles
 
 These are starting points, not fixed settings. Change them in **Settings →
-Reader** (or the in-book Font/Layout menu, which previews changes live).
+Reader** (or the in-book Font/Layout menu, which previews changes live). See
+[fonts-and-settings.md](fonts-and-settings.md) for why these three faces and
+how to install them.
 
 | | Compact (long books) | Roomy (short sessions) |
 | --- | --- | --- |
