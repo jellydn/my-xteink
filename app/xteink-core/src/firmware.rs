@@ -242,15 +242,11 @@ pub fn install(
     let otadata = device.read_region(layout.otadata, 2 * OTA_SECTOR_LEN)?;
     let plan = plan(&table, &otadata, device.info.flash_size, firmware.image.len())?;
 
-    let mac = device.info.mac.clone();
-    // One write call, app image first: if it stops early, the old boot entry is untouched.
+    // One loader session with a single reset at the end, as crosspoint-tools does. A reset
+    // between the write and the check would boot the new image once, and a reconnect could then
+    // catch it before it marks itself valid, so the bootloader might roll it back.
+    // App image first: if the write stops early, the old boot entry is untouched.
     device.write_regions(&[(plan.app_offset, &firmware.image), (plan.sector_offset, &plan.sector)], progress)?;
-
-    // The write reset the chip into its firmware, so read the boot entries in a new session.
-    let mut device = Device::connect(port)?;
-    if !device.info.mac.eq_ignore_ascii_case(&mac) {
-        return Err(Error::Refused("A different device answered after the write.".into()));
-    }
     let written = device.read_region(plan.otadata_offset, 2 * OTA_SECTOR_LEN)?;
     if booted_slot(&written) != plan.slot {
         return Err(Error::Refused(format!(
@@ -301,6 +297,28 @@ mod tests {
 
     fn plan_after(otadata: &[u8]) -> OtaPlan {
         plan(&crossink_table(), otadata, FLASH, 1024).unwrap()
+    }
+
+    /// The table and boot entries read from the owner's X4 Classic on stock firmware, 2026-12-20:
+    /// app0 0x10000 and app1 0x7F0000 of 0x7E0000 each, seq 5 in sector 0 and seq 4 in sector 1.
+    #[test]
+    fn stock_x4_classic_installs_into_app1_at_0x7f0000() {
+        let table = PartitionTable::try_from_str(
+            "nvs,data,nvs,0x9000,0x5000\notadata,data,ota,0xe000,0x2000\napp0,app,ota_0,0x10000,0x7E0000\n\
+             app1,app,ota_1,0x7F0000,0x7E0000\nspiffs,data,spiffs,0xFD0000,0x20000\ncoredump,data,coredump,0xFF0000,0x10000\n",
+        )
+        .unwrap()
+        .to_bin()
+        .unwrap();
+        let mut otadata = vec![0xFF; 0x2000];
+        for (start, seq) in [(0x0, 5u32), (0x1000, 4)] {
+            otadata[start..start + 4].copy_from_slice(&seq.to_le_bytes());
+            otadata[start + 0x18..start + 0x1C].copy_from_slice(&2u32.to_le_bytes());
+            otadata[start + 0x1C..start + 0x20].copy_from_slice(&entry_crc(seq).to_le_bytes());
+        }
+        assert_eq!(booted_slot(&otadata), 0);
+        let plan = plan(&table, &otadata, FLASH, 5_718_320).unwrap();
+        assert_eq!((plan.slot, plan.app_offset, plan.seq, plan.sector_offset), (1, 0x7F0000, 6, 0xF000));
     }
 
     #[test]

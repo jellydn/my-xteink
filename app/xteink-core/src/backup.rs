@@ -164,9 +164,10 @@ pub fn backup_device(port: &Port, library: &Path, progress: &mut dyn FnMut(Progr
 /// device is the one the backup came from. The caller must have asked the user first.
 pub fn restore_device(port: &Port, backup: &Backup, progress: &mut dyn FnMut(Progress)) -> Result<()> {
     let image = backup.load_verified_image()?;
-    let device = Device::connect(port)?;
+    let mut device = Device::connect(port)?;
     check_restore_target(&backup.manifest, &device.info)?;
-    device.write_flash(&image, progress)
+    device.write_flash(&image, progress)?;
+    device.finish()
 }
 
 fn hex(bytes: &[u8]) -> String {

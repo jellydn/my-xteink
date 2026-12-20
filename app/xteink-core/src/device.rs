@@ -7,7 +7,7 @@ use std::io::Read;
 use std::time::Duration;
 
 use espflash::connection::{Connection, ResetAfterOperation, ResetBeforeOperation};
-use espflash::flasher::Flasher;
+use espflash::flasher::{Flasher, SpiAttachParams};
 use espflash::image_format::Segment;
 use espflash::target::{Chip, ProgressCallbacks};
 use md5::{Digest, Md5};
@@ -171,8 +171,8 @@ impl Device {
         result.map(|()| data)
     }
 
-    /// Erases and writes `image` from address 0. Ends the session, as [`Device::write_regions`].
-    pub fn write_flash(self, image: &[u8], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    /// Erases and writes `image` from address 0, checked as in [`Device::write_regions`].
+    pub fn write_flash(&mut self, image: &[u8], progress: &mut dyn FnMut(Progress)) -> Result<()> {
         if image.len() as u64 != u64::from(self.info.flash_size) {
             return Err(Error::Refused(format!(
                 "The image is {} bytes but the device flash is {} bytes.",
@@ -183,11 +183,10 @@ impl Device {
         self.write_regions(&[(0, image)], progress)
     }
 
-    /// Erases and writes each `(offset, data)` in order. espflash checks every region against a
-    /// device-side MD5 and fails on a mismatch, then always resets the chip into its firmware.
-    /// That reset ends the loader session, so this takes `self`: any command sent after it would
-    /// wait forever for a loader that is gone.
-    pub fn write_regions(mut self, regions: &[(u32, &[u8])], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    /// Erases and writes each `(offset, data)` in order, and checks every region against a
+    /// device-side MD5. The chip stays in the loader afterwards, so the caller can read back what
+    /// it wrote before [`Device::finish`] resets it.
+    pub fn write_regions(&mut self, regions: &[(u32, &[u8])], progress: &mut dyn FnMut(Progress)) -> Result<()> {
         let segments: Vec<Segment> = regions
             .iter()
             .map(|&(addr, data)| {
@@ -199,7 +198,16 @@ impl Device {
             .collect();
         let lens: Vec<u64> = segments.iter().map(|s| s.data.len() as u64).collect();
         let mut reporter = WriteProgress { progress, total: lens.iter().sum(), lens, next: 0, base: 0, current: 0, blocks: 1 };
-        self.flasher.write_bins_to_flash(&segments, &mut reporter)?;
+        // Not `Flasher::write_bins_to_flash`: it always resets the chip when done, which ends the
+        // session. The readers' flash sits on the default SPI pins, the first set espflash tries.
+        let chip = self.flasher.chip();
+        let mut target = chip.flash_target(SpiAttachParams::default(), true, true, false);
+        let connection = self.flasher.connection();
+        target.begin(connection)?;
+        for segment in segments {
+            target.write_segment(connection, segment, &mut reporter)?;
+        }
+        target.finish(connection, false)?;
         Ok(())
     }
 
