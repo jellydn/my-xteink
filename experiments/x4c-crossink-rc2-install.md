@@ -11,7 +11,7 @@ Date: 2026-12-20. Result: **installed and booting**. The owner reports no more g
 | Chip features | WiFi, BLE, Embedded Flash | espflash device info |
 | Flash | 16 MiB | Desktop app |
 | USB ID | `303A:1001`, "USB JTAG/serial debug unit" | macOS ioreg |
-| Display controller | Not checked yet (UC8179 or UC8279); listed further down the About screen | Settings → System → About |
+| Display controller | UC8179 | CrossInk About screen, Screen line |
 | Firmware before | Vendor stock; version not recorded | Both OTA slots held the same build |
 | Firmware after | `2.1.0-4eefdc6-RC`, build `x4-classic / 4eefdc6 / Clean` | CrossInk About screen |
 | Device profile | `xteink_x4_classic` | CrossInk About screen |
