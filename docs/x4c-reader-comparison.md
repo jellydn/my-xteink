@@ -9,7 +9,7 @@ See [the measurement table](../experiments/device-comparison.md).
 | Owner's take | Usable; frequent updates | Installed, being tried | Installed and being tested now; overall experience reported as good after a small crop adjustment |
 | Getting books on it | Apps can be installed/sent from a phone (owner's report) | Web transfer UI, WebSocket uploads, WebDAV, OPDS browser, Calibre wireless connect, OTA updates | Inherits CrossPoint's transfer paths; also a web UI for hidden folders and file management |
 | Reading customisation | Limited (owner's report) | Themes (Classic, Lyra, Lyra Extended, RoundedRaff), night mode, SD-card fonts, button remapping, refresh cadence, focus reading, orientation control, hyphenation, kerning, CJK ruby | Adds Lexend Deca and Bitter, scalable 8–22 pt on X4C, live font/margin previews, Focus Reading, Guide Dots, forced indents, bookmarks, in-book settings menu, reading stats |
-| Dictionary and notes | Not verified | StarDict lookup, highlights and clippings, optional clipping sync | Inherits the CrossPoint reader engine; adds finished-book tracking and stats |
+| Dictionary and notes | Not verified | StarDict lookup, highlights and clippings, optional clipping sync — see [dictionary-lookup.md](dictionary-lookup.md) | Inherits the CrossPoint reader engine; adds finished-book tracking and stats |
 | Games | Weak: small screen, limited power (owner's report) | Out of scope: reader firmware | Out of scope: reader firmware |
 | Locked USB units | Vendor firmware | Use the [Xteink Unlocker](https://crosspointreader.com/#unlock-tool) only if the web flasher cannot see the device; flashing other firmware on a locked unit can brick it | Same warning; CrossPoint and CrossInk are the only firmwares supported by the unlock tool |
 
