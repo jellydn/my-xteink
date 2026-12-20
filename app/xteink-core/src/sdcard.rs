@@ -15,7 +15,8 @@ use sha2::{Digest, Sha256};
 use crate::device::Model;
 use crate::{Error, Result};
 
-/// Every supported model has a 480×800 portrait panel.
+/// The X4, X4 Classic and X4 Pro share a 4.2" 800×480 panel (CrossInk `platformio.ini`), which
+/// the reader uses in portrait. CrossInk's user guide asks for 480×800 sleep images on them.
 pub const SCREEN: (u32, u32) = (480, 800);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
