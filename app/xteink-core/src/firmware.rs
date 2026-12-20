@@ -1,0 +1,337 @@
+//! Firmware install the way CrossInk's Inky flasher does it: write the app image into the OTA
+//! slot that is not running, then point `otadata` at that slot. The running firmware stays in
+//! the other slot, and an interrupted write leaves the old boot entry in place.
+
+use std::path::Path;
+
+use esp_idf_part::{AppType, DataType, PartitionTable, SubType, Type};
+use sha2::{Digest, Sha256};
+
+use crate::backup;
+use crate::device::{Device, Progress};
+use crate::ports::Port;
+use crate::{Error, Result};
+
+const IMAGE_MAGIC: u8 = 0xE9;
+const HEADER_LEN: usize = 24;
+const SEGMENT_HEADER_LEN: usize = 8;
+const CHECKSUM_SEED: u8 = 0xEF;
+const SHA_TRAILER_LEN: usize = 32;
+
+const PARTITION_TABLE_OFFSET: u32 = 0x8000;
+const PARTITION_TABLE_LEN: u32 = 0x1000;
+/// The bootloader and the partition table live below this address; no write may land there.
+const FIRST_PARTITION_OFFSET: u32 = 0x9000;
+/// `otadata` is two 4 KiB sectors, each with one boot entry at byte 0.
+const OTA_SECTOR_LEN: u32 = 0x1000;
+const OTA_STATE_NEW: u32 = 0;
+const OTA_STATE_INVALID: u32 = 3;
+const OTA_STATE_ABORTED: u32 = 4;
+
+/// An ESP app image read from disk and checked for shape and integrity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Firmware {
+    pub name: String,
+    /// The chip the image was built for, in espflash's naming, such as `esp32s3`.
+    pub chip: &'static str,
+    pub sha256: String,
+    pub image: Vec<u8>,
+}
+
+impl Firmware {
+    pub fn open(path: &Path) -> Result<Self> {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        Self::from_bytes(name, std::fs::read(path)?)
+    }
+
+    /// Refuses anything that is not a complete ESP app image, such as a merged full-flash image,
+    /// an HTML error page or a truncated download, before any device work starts.
+    pub fn from_bytes(name: String, image: Vec<u8>) -> Result<Self> {
+        let refuse = |why: &str| Err(Error::Refused(format!("{name} is not a usable firmware image: {why}.")));
+        if image.len() < HEADER_LEN || image[0] != IMAGE_MAGIC {
+            return refuse("it does not start with an ESP image header");
+        }
+        let chip = match u16::from_le_bytes([image[12], image[13]]) {
+            0x0005 => "esp32c3",
+            0x0009 => "esp32s3",
+            id => return refuse(&format!("it is built for chip ID {id:#06x}, not an ESP32-C3 or ESP32-S3")),
+        };
+
+        let mut checksum = CHECKSUM_SEED;
+        let mut pos = HEADER_LEN;
+        for _ in 0..image[1] {
+            // Subtract from the remaining length so a huge declared size cannot overflow.
+            if image.len() - pos < SEGMENT_HEADER_LEN {
+                return refuse("a segment header runs past the end of the file");
+            }
+            let len = u32::from_le_bytes(image[pos + 4..pos + 8].try_into().unwrap()) as usize;
+            pos += SEGMENT_HEADER_LEN;
+            if len > image.len() - pos {
+                return refuse("a segment runs past the end of the file");
+            }
+            checksum = image[pos..pos + len].iter().fold(checksum, |acc, b| acc ^ b);
+            pos += len;
+        }
+        // The checksum byte ends a 16-byte aligned block; a SHA-256 of everything before it may follow.
+        let checksum_end = (pos + 16) & !15;
+        let hash_appended = image[23] & 1 == 1;
+        let expected_len = checksum_end + if hash_appended { SHA_TRAILER_LEN } else { 0 };
+        if image.len() != expected_len {
+            return refuse(&format!("the header describes {expected_len} bytes but the file has {}", image.len()));
+        }
+        if image[checksum_end - 1] != checksum {
+            return refuse("the segment checksum does not match");
+        }
+        let (body, trailer) = image.split_at(image.len() - if hash_appended { SHA_TRAILER_LEN } else { 0 });
+        if hash_appended && Sha256::digest(body).as_slice() != trailer {
+            return refuse("its SHA-256 trailer does not match; the file is damaged");
+        }
+
+        let sha256 = Sha256::digest(&image).iter().map(|b| format!("{b:02x}")).collect();
+        Ok(Firmware { name, chip, sha256, image })
+    }
+}
+
+/// Where an install writes, worked out from the device's own partition table and boot entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtaPlan {
+    /// The OTA slot that receives the image, 0 or 1.
+    pub slot: u32,
+    pub app_offset: u32,
+    pub otadata_offset: u32,
+    /// The `otadata` sector that receives the new boot entry, and its new content.
+    pub sector_offset: u32,
+    pub sector: Vec<u8>,
+    pub seq: u32,
+}
+
+/// Plans an install of `image_len` bytes. `table` is the partition table sector at 0x8000 and
+/// `otadata` the device's whole `otadata` content (two sectors).
+pub fn plan(table: &[u8], otadata: &[u8], flash_size: u32, image_len: usize) -> Result<OtaPlan> {
+    let layout = OtaLayout::parse(table, flash_size)?;
+    let (active_sector, active_seq) = match active_entry(otadata) {
+        Some((sector, seq)) => (Some(sector), seq),
+        // Blank or invalid otadata: the bootloader runs slot 0.
+        None => (None, 0),
+    };
+    let active_slot = active_seq.saturating_sub(1) % 2;
+    let slot = 1 - active_slot;
+    // The bootloader runs slot (seq - 1) % 2, so the new entry needs the next seq of that parity.
+    let seq = (active_seq + 1..).find(|seq| (seq - 1) % 2 == slot).unwrap();
+    // Write the sector that does not hold the active entry, so a power cut keeps the old one.
+    let sector_index = active_sector.map_or(0, |s| 1 - s);
+    let (app_offset, app_size) = layout.apps[slot as usize];
+    if image_len as u64 > u64::from(app_size) {
+        return Err(Error::Refused(format!("The image is {image_len} bytes but app slot {slot} holds {app_size}.")));
+    }
+    let start = (sector_index * OTA_SECTOR_LEN) as usize;
+    let mut sector = otadata[start..start + OTA_SECTOR_LEN as usize].to_vec();
+    sector[0..4].copy_from_slice(&seq.to_le_bytes());
+    sector[0x18..0x1C].copy_from_slice(&OTA_STATE_NEW.to_le_bytes());
+    sector[0x1C..0x20].copy_from_slice(&entry_crc(seq).to_le_bytes());
+    Ok(OtaPlan {
+        slot,
+        app_offset,
+        otadata_offset: layout.otadata,
+        sector_offset: layout.otadata + sector_index * OTA_SECTOR_LEN,
+        sector,
+        seq,
+    })
+}
+
+/// The slot the bootloader will run with this `otadata`: slot 0 when no entry is valid.
+pub fn booted_slot(otadata: &[u8]) -> u32 {
+    active_entry(otadata).map_or(0, |(_, seq)| (seq - 1) % 2)
+}
+
+struct OtaLayout {
+    otadata: u32,
+    /// Offset and size of OTA slots 0 and 1.
+    apps: [(u32, u32); 2],
+}
+
+impl OtaLayout {
+    fn parse(table: &[u8], flash_size: u32) -> Result<Self> {
+        let table = PartitionTable::try_from_bytes(table)
+            .map_err(|e| Error::Refused(format!("The device partition table cannot be read: {e}.")))?;
+        let find = |ty, subtype, what: &str| {
+            let p = table.find_by_subtype(ty, subtype).ok_or_else(|| {
+                Error::Refused(format!("The device partition table has no {what}, so this firmware cannot be installed over the air."))
+            })?;
+            let end = u64::from(p.offset()) + u64::from(p.size());
+            if p.offset() < FIRST_PARTITION_OFFSET || end > u64::from(flash_size) {
+                return Err(Error::Refused(format!("The device's {what} partition lies outside the safe flash range.")));
+            }
+            Ok((p.offset(), p.size()))
+        };
+        let (otadata, otadata_size) = find(Type::Data, SubType::Data(DataType::Ota), "otadata")?;
+        if otadata_size < 2 * OTA_SECTOR_LEN {
+            return Err(Error::Refused("The device's otadata partition is too small.".into()));
+        }
+        let app0 = find(Type::App, SubType::App(AppType::Ota_0), "ota_0")?;
+        let app1 = find(Type::App, SubType::App(AppType::Ota_1), "ota_1")?;
+        Ok(OtaLayout { otadata, apps: [app0, app1] })
+    }
+}
+
+/// The valid boot entry with the highest sequence number, as `(sector index, seq)`.
+fn active_entry(otadata: &[u8]) -> Option<(u32, u32)> {
+    (0..2u32)
+        .filter_map(|sector| {
+            let entry = &otadata[(sector * OTA_SECTOR_LEN) as usize..][..0x20];
+            let word = |at: usize| u32::from_le_bytes(entry[at..at + 4].try_into().unwrap());
+            let (seq, state, crc) = (word(0), word(0x18), word(0x1C));
+            let valid = seq != u32::MAX && crc == entry_crc(seq) && state != OTA_STATE_INVALID && state != OTA_STATE_ABORTED;
+            valid.then_some((sector, seq))
+        })
+        .max_by_key(|&(_, seq)| seq)
+}
+
+/// ESP-IDF stores `crc32_le(UINT32_MAX, &seq, 4)` beside each boot entry.
+fn entry_crc(seq: u32) -> u32 {
+    let mut hasher = crc32fast::Hasher::new_with_initial(u32::MAX);
+    hasher.update(&seq.to_le_bytes());
+    hasher.finalize()
+}
+
+/// Installs `firmware` on the device on `port` into its inactive OTA slot and returns that slot.
+/// Refuses without a verified backup of this device in `library`, or for another chip.
+/// The caller must have asked the user first.
+pub fn install(port: &Port, library: &Path, firmware: &Firmware, progress: &mut dyn FnMut(Progress)) -> Result<u32> {
+    let mut device = Device::connect(port)?;
+    backup::require_verified_backup(library, &device.info.mac)?;
+    if firmware.chip != device.info.chip {
+        return Err(Error::Refused(format!(
+            "{} is built for an {}, but the device is an {}.",
+            firmware.name, firmware.chip, device.info.chip
+        )));
+    }
+    let table = device.read_region(PARTITION_TABLE_OFFSET, PARTITION_TABLE_LEN)?;
+    let layout = OtaLayout::parse(&table, device.info.flash_size)?;
+    let otadata = device.read_region(layout.otadata, 2 * OTA_SECTOR_LEN)?;
+    let plan = plan(&table, &otadata, device.info.flash_size, firmware.image.len())?;
+
+    device.write_region(plan.app_offset, &firmware.image, progress)?;
+    device.write_region(plan.sector_offset, &plan.sector, &mut |_| {})?;
+    let written = device.read_region(plan.otadata_offset, 2 * OTA_SECTOR_LEN)?;
+    if booted_slot(&written) != plan.slot {
+        return Err(Error::Refused(format!(
+            "The boot entry did not switch to slot {} after writing. The old firmware still boots.",
+            plan.slot
+        )));
+    }
+    device.finish()?;
+    Ok(plan.slot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FLASH: u32 = 16 << 20;
+
+    /// CrossInk's partitions.csv at v2.1.0-rc-2, as the binary table esp-idf-part writes.
+    fn crossink_table() -> Vec<u8> {
+        let csv = "nvs,data,nvs,0x9000,0x5000\notadata,data,ota,0xe000,0x2000\napp0,app,ota_0,0x10000,0x640000\n\
+                   app1,app,ota_1,0x650000,0x640000\nspiffs,data,spiffs,0xc90000,0x360000\ncoredump,data,coredump,0xFF0000,0x10000\n";
+        PartitionTable::try_from_str(csv).unwrap().to_bin().unwrap()
+    }
+
+    /// Arduino-ESP32's tools/partitions/boot_app0.bin: seq 1 in sector 0, sector 1 blank.
+    fn boot_app0() -> Vec<u8> {
+        let mut data = vec![0xFF; 0x2000];
+        data[0..4].copy_from_slice(&[0x01, 0, 0, 0]);
+        data[0x1000..0x1004].copy_from_slice(&[0, 0, 0, 0]);
+        data[0x1C..0x20].copy_from_slice(&[0x9a, 0x98, 0x43, 0x47]);
+        data
+    }
+
+    #[test]
+    fn boot_app0_boots_slot_0_and_install_targets_slot_1_in_the_other_sector() {
+        assert_eq!(booted_slot(&boot_app0()), 0);
+        let plan = plan(&crossink_table(), &boot_app0(), FLASH, 5_718_320).unwrap();
+        assert_eq!((plan.slot, plan.app_offset, plan.seq), (1, 0x650000, 2));
+        assert_eq!(plan.sector_offset, 0xF000);
+
+        let mut after = boot_app0();
+        after[0x1000..0x2000].copy_from_slice(&plan.sector);
+        assert_eq!(booted_slot(&after), 1);
+        // The next install goes back to slot 0, in sector 0, leaving seq 2 as the fallback.
+        let next = plan_after(&after);
+        assert_eq!((next.slot, next.app_offset, next.seq, next.sector_offset), (0, 0x10000, 3, 0xE000));
+    }
+
+    fn plan_after(otadata: &[u8]) -> OtaPlan {
+        plan(&crossink_table(), otadata, FLASH, 1024).unwrap()
+    }
+
+    #[test]
+    fn blank_otadata_boots_slot_0_so_install_skips_to_seq_2() {
+        let blank = vec![0xFF; 0x2000];
+        assert_eq!(booted_slot(&blank), 0);
+        let plan = plan_after(&blank);
+        assert_eq!((plan.slot, plan.seq, plan.sector_offset), (1, 2, 0xE000));
+    }
+
+    #[test]
+    fn entries_with_bad_crc_or_invalid_state_do_not_count() {
+        let mut data = boot_app0();
+        // Sector 1 claims seq 2 (slot 1) but with a wrong CRC.
+        data[0x1000..0x1004].copy_from_slice(&2u32.to_le_bytes());
+        data[0x101C..0x1020].copy_from_slice(&[0; 4]);
+        assert_eq!(booted_slot(&data), 0);
+        // Seq 1 marked invalid leaves no valid entry.
+        data[0x18..0x1C].copy_from_slice(&OTA_STATE_INVALID.to_le_bytes());
+        assert_eq!(booted_slot(&data), 0);
+        assert_eq!(plan_after(&data).seq, 2);
+    }
+
+    #[test]
+    fn image_too_big_for_the_slot_or_table_without_ota_is_refused() {
+        assert!(matches!(plan(&crossink_table(), &boot_app0(), FLASH, 0x640001), Err(Error::Refused(why)) if why.contains("slot 1")));
+        let factory_only = PartitionTable::try_from_str("nvs,data,nvs,0x9000,0x6000\nfactory,app,factory,0x10000,0x100000\n")
+            .unwrap()
+            .to_bin()
+            .unwrap();
+        assert!(matches!(plan(&factory_only, &boot_app0(), FLASH, 1024), Err(Error::Refused(why)) if why.contains("otadata")));
+        // A table for 16 MiB on an 8 MiB chip would write past the end of flash.
+        assert!(plan(&crossink_table(), &boot_app0(), 8 << 20, 1024).is_err());
+    }
+
+    /// A minimal hash-appended ESP-S3 app image with one segment.
+    fn tiny_image() -> Vec<u8> {
+        let mut image = vec![0u8; HEADER_LEN];
+        image[0] = IMAGE_MAGIC;
+        image[1] = 1;
+        image[12] = 0x09;
+        image[23] = 1;
+        let data = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        image.extend_from_slice(&0x4200_0020u32.to_le_bytes());
+        image.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        image.extend_from_slice(&data);
+        // 24 + 8 + 8 = 40 bytes; the checksum byte closes the block at 48.
+        image.resize(47, 0);
+        image.push(data.iter().fold(CHECKSUM_SEED, |acc, b| acc ^ b));
+        let sha = Sha256::digest(&image);
+        image.extend_from_slice(&sha);
+        image
+    }
+
+    #[test]
+    fn firmware_image_is_checked_before_any_device_work() {
+        let ok = Firmware::from_bytes("fw.bin".into(), tiny_image()).unwrap();
+        assert_eq!(ok.chip, "esp32s3");
+
+        let mut damaged = tiny_image();
+        damaged[34] ^= 1;
+        assert!(matches!(Firmware::from_bytes("fw.bin".into(), damaged), Err(Error::Refused(why)) if why.contains("checksum")));
+        let mut truncated = tiny_image();
+        truncated.pop();
+        assert!(Firmware::from_bytes("fw.bin".into(), truncated).is_err());
+        let mut c3 = tiny_image();
+        c3[12] = 0x05;
+        // The SHA trailer covers the header, so a changed chip ID must also fail.
+        assert!(Firmware::from_bytes("fw.bin".into(), c3).is_err());
+        assert!(Firmware::from_bytes("page.html".into(), b"<!doctype html>".repeat(4)).is_err());
+    }
+}

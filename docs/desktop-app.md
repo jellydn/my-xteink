@@ -6,8 +6,9 @@ backup, and restores that backup. It uses the [`espflash`](https://crates.io/cra
 crate, so you do not need Python or esptool. The UI uses [Rune](https://github.com/anomalyco/rune).
 macOS is the main host. Linux builds too.
 
-Status: Phases 1 and 2 are done. Unit tests and headless UI snapshots pass. **Not yet tested on a
-real X4.** Record the device model, hardware revision, firmware version and date of your first
+Status: Phases 1 to 3 are done. Unit tests and headless UI snapshots pass. Rescan and Read chip info
+were tested on a real X4 Classic (esp32s3 v0.2, 16 MiB, USB ID 303A:1001) on 2026-12-20. **Backup,
+restore and firmware install are not yet tested on a real device.** Record the device model, hardware revision, firmware version and date of your first
 run in `experiments/` before you rely on a restore.
 
 ## Build and run
@@ -32,9 +33,9 @@ The first build downloads and compiles Rune, which takes several minutes.
 3. Click **Read chip info**. The app connects to the ROM loader and shows the chip, MAC and flash
    size. Connecting restarts the reader into download mode. It boots its firmware again after
    each operation.
-   - `esp32c3` shows "Matches the X4".
-   - Any other chip shows a red warning. CrossPoint lists the X4 Pro and the X4 Classic as
-     ESP32-S3 devices, and their images are not interchangeable with the X4's.
+   - `esp32c3` shows the X4. `esp32s3` shows "X4 Classic or X4 Pro": both use that chip, but
+     their firmware images are not interchangeable, so you must know your model.
+   - Any other chip shows a red warning.
 4. Click **Back up full flash**. The app reads the whole flash (bootloader, partition table,
    both app slots, settings), checks it, and saves it in the backup folder (see below).
 5. To restore, click **Restore from backup…** and choose a `.json` manifest. A sheet shows what
@@ -43,6 +44,29 @@ The first build downloads and compiles Rune, which takes several minutes.
 If the port does not appear, try another cable or USB port. Some units from third-party stores
 are USB-locked; see [setup-playbook.md](setup-playbook.md) and use the unlocker only as upstream
 describes.
+
+## Install firmware (Phase 3)
+
+**Install firmware…** is enabled only when the flashing guard found a verified backup of the
+connected device. Choose an app image such as CrossInk's `firmware-x4-classic-<version>.bin`
+from its [releases](https://github.com/uxjulia/CrossInk/releases). Do not choose a merged
+full-flash image. A sheet shows the file, its chip and SHA-256, and the backup. Nothing is
+written until you click **Install firmware**.
+
+The app installs the way CrossInk's Inky web flasher does:
+
+1. It checks the file is a complete ESP app image (segment checksum and SHA-256 trailer) and
+   reads the chip it was built for.
+2. It connects, requires the verified backup again, and refuses a chip mismatch.
+3. It reads the partition table at `0x8000` and the two `otadata` sectors, and refuses a table
+   without `otadata`, `ota_0` and `ota_1` or with partitions outside the flash.
+4. It writes the image into the OTA slot that is **not** running, and checks the device MD5.
+5. It writes a new boot entry into the `otadata` sector that does not hold the active entry,
+   reads `otadata` back, and checks that the bootloader now selects the new slot.
+
+The bootloader, partition table, NVS settings and the other app slot are not touched. If the
+write stops early, the old boot entry still points at the old firmware. To go back fully,
+restore the backup.
 
 ## Backup files
 

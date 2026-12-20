@@ -15,10 +15,6 @@ use serialport::FlowControl;
 use crate::ports::Port;
 use crate::{Error, Result};
 
-/// The chip CrossPoint and CrossInk name for the X4. The X4 Pro and X4 Classic use an
-/// ESP32-S3, and their images are not interchangeable with the X4's.
-pub const X4_CHIP: &str = "esp32c3";
-
 /// Bytes per read request. Small enough for regular progress updates; each request has its own
 /// MD5 check in the loader stub.
 const READ_CHUNK: u32 = 256 * 1024;
@@ -37,8 +33,14 @@ pub struct DeviceInfo {
 }
 
 impl DeviceInfo {
-    pub fn is_x4_chip(&self) -> bool {
-        self.chip == X4_CHIP
+    /// The XTEINK models built on this chip. The X4 Classic and X4 Pro share the ESP32-S3 but
+    /// need different firmware images, so only the user can tell those two apart.
+    pub fn models(&self) -> Option<&'static str> {
+        match self.chip.as_str() {
+            "esp32c3" => Some("X4"),
+            "esp32s3" => Some("X4 Classic or X4 Pro"),
+            _ => None,
+        }
     }
 }
 
@@ -97,25 +99,35 @@ impl Device {
     /// Reads the whole flash and checks it against a second, device-side MD5 of the same range.
     pub fn read_flash(&mut self, progress: &mut dyn FnMut(Progress)) -> Result<Vec<u8>> {
         let total = self.info.flash_size;
-        let mut image = Vec::with_capacity(total as usize);
+        let image = self.read_chunks(0, total, progress)?;
+        progress(Progress { step: Step::Verifying, done: 0, total: total.into() });
+        self.check_flash_md5(0, &image)?;
+        Ok(image)
+    }
+
+    /// Reads `len` bytes from `offset` and checks them against a device-side MD5.
+    pub fn read_region(&mut self, offset: u32, len: u32) -> Result<Vec<u8>> {
+        let data = self.read_chunks(offset, len, &mut |_| {})?;
+        self.check_flash_md5(offset, &data)?;
+        Ok(data)
+    }
+
+    fn read_chunks(&mut self, start: u32, total: u32, progress: &mut dyn FnMut(Progress)) -> Result<Vec<u8>> {
+        let mut data = Vec::with_capacity(total as usize);
         // `espflash` reads into a file, so each chunk passes through one temporary file.
         let chunk_path = std::env::temp_dir().join(format!("xteink-read-{}.part", std::process::id()));
         let result = (|| {
-            while (image.len() as u32) < total {
-                let offset = image.len() as u32;
-                let len = READ_CHUNK.min(total - offset);
-                self.flasher.read_flash(offset, len, 0x1000, 64, chunk_path.clone())?;
-                std::fs::File::open(&chunk_path)?.read_to_end(&mut image)?;
-                progress(Progress { step: Step::Reading, done: image.len() as u64, total: total.into() });
+            while (data.len() as u32) < total {
+                let done = data.len() as u32;
+                let len = READ_CHUNK.min(total - done);
+                self.flasher.read_flash(start + done, len, 0x1000, 64, chunk_path.clone())?;
+                std::fs::File::open(&chunk_path)?.read_to_end(&mut data)?;
+                progress(Progress { step: Step::Reading, done: data.len() as u64, total: total.into() });
             }
             Ok::<_, Error>(())
         })();
         let _ = std::fs::remove_file(&chunk_path);
-        result?;
-
-        progress(Progress { step: Step::Verifying, done: 0, total: total.into() });
-        self.check_flash_md5(&image)?;
-        Ok(image)
+        result.map(|()| data)
     }
 
     /// Erases and writes `image` from address 0, then checks the device-side MD5 of the result.
@@ -127,14 +139,19 @@ impl Device {
                 self.info.flash_size
             )));
         }
-        let mut reporter = WriteProgress { progress, total: image.len() as u64, blocks: 1 };
-        self.flasher.write_bin_to_flash(0, image, &mut reporter)?;
-        progress(Progress { step: Step::Verifying, done: 0, total: image.len() as u64 });
-        self.check_flash_md5(image)
+        self.write_region(0, image, progress)
     }
 
-    fn check_flash_md5(&mut self, expected: &[u8]) -> Result<()> {
-        let on_device = self.flasher.checksum_md5(0, expected.len() as u32)?;
+    /// Erases and writes `data` at `offset`, then checks the device-side MD5 of that range.
+    pub fn write_region(&mut self, offset: u32, data: &[u8], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+        let mut reporter = WriteProgress { progress, total: data.len() as u64, blocks: 1 };
+        self.flasher.write_bin_to_flash(offset, data, &mut reporter)?;
+        progress(Progress { step: Step::Verifying, done: 0, total: data.len() as u64 });
+        self.check_flash_md5(offset, data)
+    }
+
+    fn check_flash_md5(&mut self, offset: u32, expected: &[u8]) -> Result<()> {
+        let on_device = self.flasher.checksum_md5(offset, expected.len() as u32)?;
         let local = u128::from_be_bytes(Md5::digest(expected).into());
         if on_device != local {
             return Err(Error::Refused(format!(

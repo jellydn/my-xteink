@@ -4,9 +4,11 @@
 //! - [`device`] talks to the ESP32 ROM loader through `espflash`: chip info, flash read and write.
 //! - [`backup`] stores a full-flash image with a JSON manifest, verifies it, and guards later
 //!   flashing on a verified backup of the same device.
+//! - [`firmware`] installs an app image into the inactive OTA slot, behind that guard.
 
 pub mod backup;
 pub mod device;
+pub mod firmware;
 pub mod ports;
 
 mod error;

@@ -9,6 +9,9 @@ license.workspace = true
 # Only the library: the default `cli` feature pulls in clap, a terminal UI and the update check.
 espflash = { version = "4.7", default-features = false, features = ["serialport"] }
 serialport = { version = "4.7", default-features = false }
+# Both already come with espflash: its partition table parser and the CRC for OTA boot entries.
+esp-idf-part = "0.6"
+crc32fast = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

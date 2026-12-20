@@ -1,4 +1,5 @@
-//! XTEINK X4 desktop app: find the reader, read its chip info, back up and restore its flash.
+//! XTEINK X4 desktop app: find the reader, read its chip info, back up and restore its flash,
+//! and install firmware.
 //!
 //! Device work blocks for minutes, so it runs on a worker thread that sends [`Event`]s back;
 //! `poll` applies them on the UI thread.
@@ -13,6 +14,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use rune::{App, AppSpec, FileDialogOptions, Tx, Waker};
 use xteink_core::backup::{self, Backup};
 use xteink_core::device::{Device, DeviceInfo, Progress};
+use xteink_core::firmware::{self, Firmware};
 use xteink_core::ports::{self, Port};
 
 pub struct State {
@@ -25,6 +27,8 @@ pub struct State {
     busy: Option<Busy>,
     /// A restore that waits for the user to confirm the erase.
     confirm: Option<Backup>,
+    /// A firmware install that waits for the user to confirm it.
+    install: Option<Firmware>,
     notice: Option<Notice>,
     events: Receiver<Event>,
     sender: Sender<Event>,
@@ -47,6 +51,8 @@ enum Event {
     Info(Result<(DeviceInfo, Result<String, String>), String>),
     BackedUp(Result<Backup, String>),
     Restored(Result<(), String>),
+    /// The OTA slot that now holds the new firmware.
+    Installed(Result<u32, String>),
 }
 
 impl State {
@@ -60,6 +66,7 @@ impl State {
             guard: None,
             busy: None,
             confirm: None,
+            install: None,
             notice: None,
             events,
             sender,
@@ -150,6 +157,28 @@ impl State {
         });
     }
 
+    fn choose_firmware(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions { title: "Choose a firmware image".into(), ..Default::default() }
+            .filter("ESP app image", &["bin"]);
+        tx.open_file(options, |s: &mut State, answer, _| match answer {
+            Ok(Some(path)) => match Firmware::open(&path) {
+                Ok(chosen) => s.install = Some(chosen),
+                Err(e) => s.notice = Some(Notice::Error(e.to_string())),
+            },
+            Ok(None) => {}
+            Err(e) => s.notice = Some(Notice::Error(e.to_string())),
+        });
+    }
+
+    /// Called only from the install sheet's confirm button.
+    fn install_confirmed(&mut self) {
+        let Some(chosen) = self.install.take() else { return };
+        self.spawn("Installing firmware", move |port, library, send| {
+            let result = firmware::install(&port, &library, &chosen, &mut |p| send(Event::Progress(p)));
+            Event::Installed(result.map_err(|e| e.to_string()))
+        });
+    }
+
     fn apply(&mut self, event: Event) {
         if let Event::Progress(p) = event {
             if let Some(busy) = &mut self.busy {
@@ -171,7 +200,12 @@ impl State {
             Event::Restored(Ok(())) => {
                 self.notice = Some(Notice::Ok("Restore written and verified. The reader restarts now.".into()));
             }
-            Event::Info(Err(e)) | Event::BackedUp(Err(e)) | Event::Restored(Err(e)) => {
+            Event::Installed(Ok(slot)) => {
+                self.notice = Some(Notice::Ok(format!(
+                    "Firmware written to app slot {slot} and verified. The reader restarts into it. To go back, restore your backup."
+                )));
+            }
+            Event::Info(Err(e)) | Event::BackedUp(Err(e)) | Event::Restored(Err(e)) | Event::Installed(Err(e)) => {
                 self.notice = Some(Notice::Error(e));
             }
         }
