@@ -218,7 +218,7 @@ mod tests {
         std::fs::write(backup.image_path(), &flipped).unwrap();
         assert!(matches!(backup.load_verified_image(), Err(Error::Refused(why)) if why.contains("SHA-256")));
 
-        std::fs::write(backup.image_path(), &image(63)).unwrap();
+        std::fs::write(backup.image_path(), image(63)).unwrap();
         assert!(matches!(backup.load_verified_image(), Err(Error::Refused(why)) if why.contains("63 bytes")));
     }
 

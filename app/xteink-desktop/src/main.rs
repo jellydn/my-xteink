@@ -104,7 +104,7 @@ impl State {
             let send = |event| {
                 let _ = sender.send(event);
                 if let Some(waker) = &waker {
-                    waker.wake();
+                    waker();
                 }
             };
             send(job(port, library, &send));

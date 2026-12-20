@@ -51,9 +51,10 @@ fn port_row(p: Paint, index: usize, port: &Port, selected: bool) -> El {
         .fill(if selected { p.accent.alpha(0.16) } else { p.t.control_track })
         .hover(p.t.hover)
         .on_press(move |s: &mut State| s.select(index))
-        .child(text(port.name.clone()).font(type_::BODY.mono()).color(p.t.text).shrink().truncate())
+        // The port name is what the user picks by, so the USB description gives up width first.
+        .child(text(port.name.clone()).font(type_::BODY.mono()).color(p.t.text))
         .child(el().grow(1.0))
-        .child(text(format!("{} · {tag} {product}", port.usb_id())).font(type_::LABEL)
+        .child(text(format!("{} · {tag} {product}", port.usb_id())).font(type_::LABEL).shrink().truncate()
             .color(if port.is_reader() { p.good } else { p.t.text_secondary }))
 }
 
@@ -104,7 +105,7 @@ fn status(s: &State, p: Paint) -> Option<El> {
             None => (format!("{}: connecting…", busy.what), 0.0),
         };
         let bar = el().key("bar-track").w_full().h(6.0).radius(3.0).fill(p.t.control_track)
-            .child(el().key("bar").w(460.0 * fraction).h(6.0).radius(3.0).fill(p.accent));
+            .child(el().key("bar").w_frac(fraction).h(6.0).radius(3.0).fill(p.accent));
         return Some(col().key("busy").role("status").w_full().gap(space::S2)
             .child(text(line).font(type_::BODY).color(p.t.text))
             .child(bar)
@@ -176,8 +177,10 @@ fn mib(bytes: u64) -> String {
     format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
 }
 
+type Scene = (&'static str, fn(&mut State));
+
 /// Headless snapshot states with made-up port and device data.
-pub const SCENES: &[(&str, fn(&mut State))] = &[
+pub const SCENES: &[Scene] = &[
     ("detected", |s| demo_device(s)),
     ("backing-up", |s| {
         demo_device(s);
