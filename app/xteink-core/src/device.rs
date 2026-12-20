@@ -211,7 +211,7 @@ impl Device {
         Ok(())
     }
 
-    fn check_flash_md5(&mut self, offset: u32, expected: &[u8]) -> Result<()> {
+    pub(crate) fn check_flash_md5(&mut self, offset: u32, expected: &[u8]) -> Result<()> {
         let on_device = self.flasher.checksum_md5(offset, expected.len() as u32)?;
         let local = u128::from_be_bytes(Md5::digest(expected).into());
         if on_device != local {
@@ -222,7 +222,6 @@ impl Device {
         Ok(())
     }
 
-    /// Resets the chip so it boots its firmware again.
     /// Connects, runs `work`, and resets the reader whether `work` succeeds or not, so a refusal
     /// or an error never leaves it stuck in download mode until someone restarts it by hand.
     pub fn session<T>(port: &Port, work: impl FnOnce(&mut Device) -> Result<T>) -> Result<T> {
@@ -234,6 +233,7 @@ impl Device {
         Ok(value)
     }
 
+    /// Resets the chip so it boots its firmware again.
     pub fn finish(mut self) -> Result<()> {
         let chip: Chip = self.flasher.chip();
         self.flasher.connection().reset_after(true, chip)?;

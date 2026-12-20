@@ -15,7 +15,7 @@ use rune::{App, AppSpec, FileDialogOptions, Tx, Waker};
 use xteink_core::backup::{self, Backup};
 use xteink_core::catalog::{self, Collection, Package};
 use xteink_core::device::{Device, DeviceInfo, Model, Progress};
-use xteink_core::firmware::{self, Firmware};
+use xteink_core::firmware::{self, Firmware, TableChoice};
 use xteink_core::ports::{self, Port};
 use xteink_core::sdcard::{self, Install, Kind};
 use xteink_core::stock;
@@ -35,6 +35,11 @@ pub struct State {
     confirm: Option<Backup>,
     /// A firmware install that waits for the user to confirm it.
     install: Option<Firmware>,
+    /// A stock image whose partition table differs from the reader's, waiting for the user to
+    /// choose a restore, a table replacement or neither.
+    stock_mismatch: Option<(Firmware, stock::Mismatch)>,
+    /// A stock install that replaces the partition table, waiting for its own confirmation.
+    repartition: Option<Firmware>,
     /// The reader's SD card as a folder on this computer.
     card: Option<PathBuf>,
     /// A font, dictionary or sleep image copy that waits for the user to confirm it.
@@ -74,7 +79,7 @@ enum Event {
     Copied(Result<String, String>),
     Listed(Collection, Result<Vec<Package>, String>),
     /// Stock firmware downloaded from XTEINK, ready for the install sheet.
-    Stock(Result<Firmware, String>),
+    Stock(Result<(Firmware, Option<stock::Mismatch>), String>),
     /// The folder a catalog package was unpacked into.
     Downloaded(Collection, Result<PathBuf, String>),
 }
@@ -92,6 +97,8 @@ impl State {
             busy: None,
             confirm: None,
             install: None,
+            stock_mismatch: None,
+            repartition: None,
             card: None,
             sd_install: None,
             catalog: None,
@@ -281,21 +288,38 @@ impl State {
         });
     }
 
-    /// Downloads XTEINK's stock firmware for the selected model. Nothing is written: the image
-    /// opens the same install sheet, with the same checks, as a file the user picks.
+    /// Downloads XTEINK's stock firmware for the selected model and reads the reader's partition
+    /// table. Nothing is written: a matching table opens the usual install sheet, and a
+    /// different one opens the mismatch sheet.
     fn fetch_stock(&mut self) {
         let Some(model) = self.model else { return };
-        self.spawn_job("Downloading stock firmware from XTEINK", move |_| {
-            let firmware = stock::latest(model).and_then(|release| stock::download(&release));
-            Event::Stock(firmware.map_err(|e| e.to_string()))
+        self.spawn("Downloading stock firmware from XTEINK", move |port, library, _| {
+            let result = stock::latest(model)
+                .and_then(|release| stock::download(&release))
+                .and_then(|firmware| Ok((stock::preflight(&port, &library, &firmware)?, firmware)))
+                .map(|(mismatch, firmware)| (firmware, mismatch));
+            Event::Stock(result.map_err(|e| e.to_string()))
         });
     }
 
     /// Called only from the install sheet's confirm button.
     fn install_confirmed(&mut self) {
-        let (Some(chosen), Some(model)) = (self.install.take(), self.model) else { return };
+        if let Some(chosen) = self.install.take() {
+            self.run_install(chosen, TableChoice::Keep);
+        }
+    }
+
+    /// Called only from the table replacement sheet's confirm button.
+    fn repartition_confirmed(&mut self) {
+        if let Some(chosen) = self.repartition.take() {
+            self.run_install(chosen, TableChoice::Replace);
+        }
+    }
+
+    fn run_install(&mut self, chosen: Firmware, table: TableChoice) {
+        let Some(model) = self.model else { return };
         self.spawn("Installing firmware", move |port, library, send| {
-            let result = firmware::install(&port, &library, &chosen, model, &mut |p| send(Event::Progress(p)));
+            let result = firmware::install(&port, &library, &chosen, model, table, &mut |p| send(Event::Progress(p)));
             Event::Installed(result.map_err(|e| e.to_string()))
         });
     }
@@ -330,7 +354,8 @@ impl State {
                     "Firmware written to app slot {slot} and verified. The reader restarts into it. To go back, restore your backup."
                 )));
             }
-            Event::Stock(Ok(firmware)) => self.install = Some(firmware),
+            Event::Stock(Ok((firmware, None))) => self.install = Some(firmware),
+            Event::Stock(Ok((firmware, Some(mismatch)))) => self.stock_mismatch = Some((firmware, mismatch)),
             Event::Listed(collection, packages) => {
                 if let Some(open) = self.catalog.as_mut().filter(|c| c.collection == collection) {
                     open.packages = Some(packages);

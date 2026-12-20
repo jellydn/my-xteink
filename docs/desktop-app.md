@@ -98,14 +98,37 @@ firmware…**: a verified backup of this device and a chosen model.
 2. The server sends a merged full-flash image. The app takes only the app from its `ota_0` slot,
    checks the bootloader's chip and the app like any firmware file, and keeps the image's
    partition table.
-3. The usual install sheet opens. It says that the image is stock firmware. After you confirm,
-   the app installs the way **Install firmware…** does, but first it refuses a reader whose
-   partition table is not the stock one. Stock firmware keeps its data in fixed partitions, so it
-   must not run on another layout. Restore your stock backup in that case. The X4 Classic tested
-   on 2026-12-20 is such a case: its factory table has `spiffs` at `0xFD0000`, but XTEINK's
-   current image expects `littlefs` there, so the install is refused before any write (see
-   [the test](../experiments/x4c-stock-roundtrip.md)). After a refusal, the app resets the
-   reader so it leaves download mode.
+3. The app connects and reads the reader's partition table, without writing. Then it resets
+   the reader.
+4. When the table matches the image's, the usual install sheet opens. It says that the image is
+   stock firmware, and after you confirm, the app installs the way **Install firmware…** does.
+5. When the table differs, a sheet lists each changed partition and offers three choices.
+   Stock firmware keeps its data in fixed partitions, so it must not run on the old table.
+   - **Restore backup…** (recommended). The app offers the oldest verified backup of this reader
+     that does not boot a CrossInk build. This is normally the backup taken before the first
+     custom firmware. The bytes cannot prove that a build is stock, so check the backup's date.
+     The usual restore sheet follows. This choice is not offered when no such backup exists.
+   - **Replace table…** A second sheet explains the risk, and **Erase data and install**
+     confirms it. This install writes outside the app slot. It replaces the partition table at
+     `0x8000` and erases each data partition that the new table changes (on the X4 Classic, the
+     80 KiB at `0xFD0000`, which changes from `spiffs` to `littlefs`). Stock settings and files
+     stored there are lost. Before it writes, the app checks that the newest verified backup
+     holds the bootloader, partition table, boot entries and both app slots now on the reader. If
+     it does not, back up full flash again. The new table may change only data partitions: the
+     app refuses a table that moves `otadata` or an app slot. The write order is app, erased
+     data, table, then boot entry, and each region is checked with a device MD5. If the write
+     stops after the table and before the boot entry, the reader may not start. Recover it in
+     download mode by restoring the backup with this app.
+   - **Cancel**.
+
+   The X4 Classic tested on 2026-12-20 has this mismatch: its factory table has `spiffs` at
+   `0xFD0000`, and XTEINK's current image expects `littlefs` there (see
+   [the test](../experiments/x4c-stock-roundtrip.md)). **Replace table…** is not tested on a
+   reader yet. The app does not change the bootloader, so a newer stock app runs on the
+   reader's factory bootloader.
+
+After every device job, also after a refusal or an error, the app resets the reader so it
+leaves download mode.
 
 Stock images do not reliably name their model. Several models use the same build name, and one X4
 Pro build contains X4 Classic text. So the model comes from the request and not from the bytes.

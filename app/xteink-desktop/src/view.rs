@@ -36,6 +36,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(status(s, p))
         .children(s.confirm.as_ref().map(|chosen| confirm_sheet(s, chosen, p)))
         .children(s.install.as_ref().map(|chosen| install_sheet(s, chosen, p)))
+        .children(s.stock_mismatch.as_ref().map(|(chosen, mismatch)| mismatch_sheet(chosen, mismatch, p)))
+        .children(s.repartition.as_ref().map(|chosen| repartition_sheet(s, chosen, p)))
         .children(s.catalog.as_ref().map(|open| catalog_sheet(s, open, p)))
         .children(s.sd_install.as_ref().map(|plan| sd_sheet(s, plan, p)))
 }
@@ -279,6 +281,62 @@ fn install_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
     sheet(p, "Install firmware on the reader?", body, refusal, install, |s| s.install = None)
 }
 
+/// The stock image needs another partition table than the reader has. Restoring the reader's
+/// own stock backup is offered first; replacing the table leads to a second, separate sheet.
+fn mismatch_sheet(chosen: &Firmware, mismatch: &xteink_core::stock::Mismatch, p: Paint) -> El {
+    let changes: Vec<String> = mismatch.change.changes.iter().map(|c| format!("• {c}")).collect();
+    let restore = match &mismatch.stock_backup {
+        Some(backup) => format!(
+            "Recommended: restore {}. It is the oldest verified backup of this reader that does not boot CrossInk, so it should hold its stock firmware, table and settings as they were then. Check its date before you confirm.",
+            backup.manifest.image
+        ),
+        None => "No verified backup of this reader boots stock firmware, so a restore is not offered.".to_string(),
+    };
+    let replace = match &mismatch.change.blocked {
+        Some(why) => format!("The new table cannot be installed: {why}"),
+        None => "Or replace the table: this installs XTEINK's current image with its new partition table. It erases the changed data partitions, and the next sheet asks you again.".to_string(),
+    };
+    let body = format!(
+        "{} needs another partition table than this reader has:\n\n{}\n\nThe stock firmware keeps its data in these partitions, so it must not run on the old table.\n\n{restore}\n\n{replace}",
+        chosen.name,
+        changes.join("\n")
+    );
+    let mut choices = row().key("mismatch-actions").gap(space::S2);
+    if let Some(backup) = mismatch.stock_backup.clone() {
+        choices = choices.child(el().key("mismatch-restore").role("button").label("Restore backup…").focusable(true).h(30.0).px(space::S3)
+            .center().radius(radius::MD).fill(p.accent).hover(p.accent.alpha(0.85)).press(p.t.press)
+            .on_press(move |s: &mut State| {
+                s.stock_mismatch = None;
+                s.confirm = Some(backup.clone());
+            })
+            .child(text("Restore backup…").font(type_::LABEL).color(Color::WHITE).a11y_hidden()));
+    }
+    let can_replace = mismatch.change.blocked.is_none();
+    choices = choices.child(button(p, "mismatch-replace", "Replace table…", Kind::Plain, can_replace, |s: &mut State, _| {
+        s.repartition = s.stock_mismatch.take().map(|(chosen, _)| chosen);
+    }));
+    sheet(p, "The reader's partition table differs", body, None, choices, |s| s.stock_mismatch = None)
+}
+
+/// The second, separate confirmation for a stock install that writes outside the app slot.
+fn repartition_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
+    let port = s.port().map_or("no port selected", |port| port.name.as_str());
+    let backup = match &s.guard {
+        Some(Ok(image)) => image.as_str(),
+        _ => "none",
+    };
+    let body = format!(
+        "This installs {} on {port} and writes outside the app slot:\n\n• It replaces the partition table at 0x8000 with XTEINK's new one, which changes spiffs to littlefs.\n• It erases the changed data partition. Stock settings and files stored there are lost.\n• It writes the app into the slot that is not running, then a new boot entry.\n\nThe bootloader and the running app slot stay as they are. If the write stops after the table and before the boot entry, the reader may not start, and you need to recover it from download mode by restoring your backup with this app.\n\nBefore writing, the app checks that your newest verified backup ({backup}) holds the firmware now on the reader. If it does not, the app stops and asks you to back up again.",
+        chosen.name
+    );
+    let refusal = match (&s.guard, s.model) {
+        (Some(Ok(_)), Some(_)) => None,
+        _ => Some("Read chip info, choose the model and back up full flash first.".to_string()),
+    };
+    let confirm = button(p, "confirm-repartition", "Erase data and install", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.repartition_confirmed());
+    sheet(p, "Replace the partition table and erase data?", body, refusal, confirm, |s| s.repartition = None)
+}
+
 /// A modal sheet that shows `confirm` only when there is no `refusal`.
 fn sheet(p: Paint, title: &'static str, body: String, refusal: Option<String>, confirm: El, cancel: fn(&mut State)) -> El {
     let mut actions = row().key("confirm-actions").w_full().justify_end().gap(space::S2)
@@ -368,21 +426,27 @@ pub const SCENES: &[Scene] = &[
             partition_table: None,
         });
     }),
-    ("confirm-stock", |s| {
-        demo_device(s);
-        if let Some(info) = &mut s.device {
-            info.chip = "esp32s3".into();
-            info.revision = Some("v0.2".into());
-        }
-        s.model = Some(Model::X4Classic);
-        s.install = Some(Firmware {
-            name: "Licorice 20261124-X4CLA-PROD-1124_135235_full-29A80203.bin".into(),
-            chip: "esp32s3",
-            model: Some(Model::X4Classic),
-            sha256: "67f84a1eeef215eca9cb766b4de0a735f800f18b27c49b850f39ad5de86086ca".into(),
-            image: vec![0; 6_543_530],
-            partition_table: Some(Vec::new()),
-        });
+    ("confirm-stock", |s| demo_stock(s)),
+    ("stock-mismatch", |s| {
+        demo_stock(s);
+        let firmware = s.install.take().unwrap();
+        let mut stock_backup = demo_backup("AA:BB:CC:DD:EE:FF");
+        // A backup of this X4 Classic, so the restore sheet it opens has no chip refusal.
+        stock_backup.manifest.chip = "esp32s3".into();
+        stock_backup.manifest.chip_revision = Some("v0.2".into());
+        let stock_backup = Some(stock_backup);
+        s.stock_mismatch = Some((firmware, xteink_core::stock::Mismatch {
+            change: xteink_core::firmware::Repartition {
+                changes: vec!["spiffs (spiffs) at 0xFD0000, 80 KiB → littlefs (littlefs), 80 KiB".into()],
+                erase: vec![(0xFD0000, 0x14000)],
+                blocked: None,
+            },
+            stock_backup,
+        }));
+    }),
+    ("confirm-repartition", |s| {
+        demo_stock(s);
+        s.repartition = s.install.take();
     }),
     ("pick-model", |s| {
         demo_device(s);
@@ -463,6 +527,23 @@ fn demo_device(s: &mut State) {
     s.model = Some(Model::X4);
     s.guard = Some(Ok("x4-aabbccddeeff-1766200000.bin".into()));
     s.notice = None;
+}
+
+fn demo_stock(s: &mut State) {
+    demo_device(s);
+    if let Some(info) = &mut s.device {
+        info.chip = "esp32s3".into();
+        info.revision = Some("v0.2".into());
+    }
+    s.model = Some(Model::X4Classic);
+    s.install = Some(Firmware {
+        name: "Licorice 20261124-X4CLA-PROD-1124_135235_full-29A80203.bin".into(),
+        chip: "esp32s3",
+        model: Some(Model::X4Classic),
+        sha256: "67f84a1eeef215eca9cb766b4de0a735f800f18b27c49b850f39ad5de86086ca".into(),
+        image: vec![0; 6_543_530],
+        partition_table: Some(Vec::new()),
+    });
 }
 
 fn demo_backup(mac: &str) -> Backup {

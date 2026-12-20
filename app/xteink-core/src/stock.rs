@@ -9,8 +9,12 @@
 use esp_idf_part::{AppType, PartitionTable, SubType, Type};
 use serde::Deserialize;
 
-use crate::device::Model;
-use crate::firmware::{Firmware, ImageShape};
+use std::path::Path;
+
+use crate::backup::{self, Backup};
+use crate::device::{Device, Model};
+use crate::firmware::{self, Firmware, ImageShape, Repartition};
+use crate::ports::Port;
 use crate::{Error, Result};
 
 const API: &str = "https://api-prod.xteink.cc/api/v2/public/firmware/full-packages/latest";
@@ -126,6 +130,26 @@ pub fn from_full_image(name: &str, model: Model, full: &[u8]) -> Result<Firmware
     firmware.model = Some(model);
     firmware.partition_table = Some(table.to_vec());
     Ok(firmware)
+}
+
+/// A stock image whose partition table differs from the reader's, and the ways forward.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mismatch {
+    pub change: Repartition,
+    /// A verified backup of this reader that boots stock firmware. Restoring it is the
+    /// recommended way back, because it keeps the reader's own table and data.
+    pub stock_backup: Option<Backup>,
+}
+
+/// Reads the reader's partition table, without writing, and compares it with the stock image's,
+/// so the user sees a mismatch before any confirmation.
+pub fn preflight(port: &Port, library: &Path, firmware: &Firmware) -> Result<Option<Mismatch>> {
+    let Some(stock) = &firmware.partition_table else { return Ok(None) };
+    let (table, info) = Device::session(port, |device| {
+        Ok((device.read_region(firmware::PARTITION_TABLE_OFFSET, firmware::PARTITION_TABLE_LEN)?, device.info.clone()))
+    })?;
+    Ok(firmware::compare_tables(stock, &table, info.flash_size)?
+        .map(|change| Mismatch { change, stock_backup: backup::stock_backup(library, &info.mac) }))
 }
 
 #[cfg(test)]

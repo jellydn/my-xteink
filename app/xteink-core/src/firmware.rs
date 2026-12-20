@@ -18,9 +18,10 @@ const SEGMENT_HEADER_LEN: usize = 8;
 const CHECKSUM_SEED: u8 = 0xEF;
 const SHA_TRAILER_LEN: usize = 32;
 
-const PARTITION_TABLE_OFFSET: u32 = 0x8000;
-const PARTITION_TABLE_LEN: u32 = 0x1000;
-/// The bootloader and the partition table live below this address; no write may land there.
+pub(crate) const PARTITION_TABLE_OFFSET: u32 = 0x8000;
+pub(crate) const PARTITION_TABLE_LEN: u32 = 0x1000;
+/// The bootloader and the partition table live below this address. Only an install the user
+/// confirmed as [`TableChoice::Replace`] writes there, and then only the partition table.
 const FIRST_PARTITION_OFFSET: u32 = 0x9000;
 /// `otadata` is two 4 KiB sectors, each with one boot entry at byte 0.
 const OTA_SECTOR_LEN: u32 = 0x1000;
@@ -158,6 +159,90 @@ pub fn check_table(firmware: &Firmware, device_table: &[u8]) -> Result<()> {
     }
 }
 
+/// What replacing the device's partition table with a stock image's table changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repartition {
+    /// One line per entry that differs, for the sheet, such as
+    /// `spiffs (spiffs) at 0xFD0000, 80 KiB → littlefs (littlefs)`.
+    pub changes: Vec<String>,
+    /// The new table's data partitions that the device does not have as they are. The install
+    /// erases them, because their old content does not fit their new type.
+    pub erase: Vec<(u32, u32)>,
+    /// Why the new table cannot be written in place, when it cannot.
+    pub blocked: Option<String>,
+}
+
+/// Compares a stock image's partition table with the device's. `None` when they are the same.
+///
+/// The new table may only change data partitions: the bootloader, `otadata` and both app slots
+/// must stay where they are, so the existing OTA install still applies and the running firmware
+/// keeps booting if the write stops before the boot entry changes.
+pub fn compare_tables(new: &[u8], device: &[u8], flash_size: u32) -> Result<Option<Repartition>> {
+    let parse = |bytes: &[u8], whose: &str| {
+        PartitionTable::try_from_bytes(bytes).map_err(|e| Error::Refused(format!("The {whose} partition table cannot be read: {e}.")))
+    };
+    let (new, old) = (parse(new, "stock image's")?, parse(device, "device's")?);
+    if new == old {
+        return Ok(None);
+    }
+    let describe = |p: &esp_idf_part::Partition| format!("{} ({}) at {:#X}, {} KiB", p.name(), p.subtype(), p.offset(), p.size() / 1024);
+    let mut changes = Vec::new();
+    for p in old.partitions() {
+        match new.partitions().iter().find(|n| n.offset() == p.offset()) {
+            Some(n) if n == p => {}
+            Some(n) => changes.push(format!("{} → {} ({}), {} KiB", describe(p), n.name(), n.subtype(), n.size() / 1024)),
+            None => changes.push(format!("{} → removed", describe(p))),
+        }
+    }
+    for n in new.partitions().iter().filter(|n| !old.partitions().iter().any(|p| p.offset() == n.offset())) {
+        changes.push(format!("new: {}", describe(n)));
+    }
+    let erase = new
+        .partitions()
+        .iter()
+        .filter(|n| n.ty() == Type::Data && !old.partitions().contains(n))
+        .map(|n| (n.offset(), n.size()))
+        .collect::<Vec<_>>();
+
+    let slots = |t: &PartitionTable| {
+        [SubType::Data(DataType::Ota), SubType::App(AppType::Ota_0), SubType::App(AppType::Ota_1)]
+            .map(|sub| t.partitions().iter().find(|p| p.subtype() == sub).map(|p| (p.offset(), p.size())))
+    };
+    let outside = new.partitions().iter().any(|p| {
+        p.offset() < FIRST_PARTITION_OFFSET || u64::from(p.offset()) + u64::from(p.size()) > u64::from(flash_size)
+    });
+    let blocked = if slots(&new) != slots(&old) || slots(&new).contains(&None) {
+        Some("The stock table moves otadata or an app slot, so the app cannot install it safely.".to_string())
+    } else if outside {
+        Some("The stock table has a partition outside the safe flash range.".to_string())
+    } else {
+        None
+    };
+    Ok(Some(Repartition { changes, erase, blocked }))
+}
+
+/// The app image a full-flash image boots: the OTA slot its boot entries select. `None` for an
+/// image without an OTA layout or a valid app there.
+pub fn booted_app(flash: &[u8]) -> Option<&[u8]> {
+    let table = flash.get(PARTITION_TABLE_OFFSET as usize..(PARTITION_TABLE_OFFSET + PARTITION_TABLE_LEN) as usize)?;
+    let layout = OtaLayout::parse(table, u32::try_from(flash.len()).ok()?).ok()?;
+    let otadata = flash.get(layout.otadata as usize..(layout.otadata + 2 * OTA_SECTOR_LEN) as usize)?;
+    let (offset, size) = layout.apps[booted_slot(otadata) as usize];
+    let slot = &flash[offset as usize..(offset + size) as usize];
+    let len = ImageShape::read(slot).ok()?.len;
+    slot.get(..len)
+}
+
+/// How an install treats a stock image whose partition table differs from the device's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableChoice {
+    /// Refuse the install. Every install that the user did not confirm as `Replace` uses this.
+    Keep,
+    /// Write the stock table and erase the data partitions it changes, after checking that the
+    /// newest verified backup holds the bootloader, table, boot entries and apps on the device now.
+    Replace,
+}
+
 /// Where an install writes, worked out from the device's own partition table and boot entries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OtaPlan {
@@ -253,6 +338,24 @@ fn active_entry(otadata: &[u8]) -> Option<(u32, u32)> {
         .max_by_key(|&(_, seq)| seq)
 }
 
+/// Refuses unless `backup` holds the bootloader, partition table, boot entries and both app slots
+/// that are on the device now, so restoring it undoes a table replacement exactly. Data
+/// partitions are not compared: the reader writes them while it runs.
+fn check_backup_is_current(device: &mut Device, backup: &backup::Backup, layout: &OtaLayout) -> Result<()> {
+    let image = backup.load_verified_image()?;
+    let regions = [(0, FIRST_PARTITION_OFFSET), (layout.otadata, 2 * OTA_SECTOR_LEN), layout.apps[0], layout.apps[1]];
+    for (offset, len) in regions {
+        let saved = &image[offset as usize..(offset + len) as usize];
+        if device.check_flash_md5(offset, saved).is_err() {
+            return Err(Error::Refused(format!(
+                "The newest backup, {}, does not hold the firmware now on the reader (flash at {offset:#X} differs). Back up full flash again first.",
+                backup.manifest.image
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// ESP-IDF stores `crc32_le(UINT32_MAX, &seq, 4)` beside each boot entry.
 fn entry_crc(seq: u32) -> u32 {
     let mut hasher = crc32fast::Hasher::new_with_initial(u32::MAX);
@@ -268,23 +371,46 @@ pub fn install(
     library: &Path,
     firmware: &Firmware,
     model: Model,
+    table_choice: TableChoice,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<u32> {
     // One loader session with a single reset at the end, as crosspoint-tools does.
     Device::session(port, |device| {
-        backup::require_verified_backup(library, &device.info.mac)?;
+        let backup = backup::require_verified_backup(library, &device.info.mac)?;
         check_install(firmware, &device.info, model)?;
         let table = device.read_region(PARTITION_TABLE_OFFSET, PARTITION_TABLE_LEN)?;
-        check_table(firmware, &table)?;
         let layout = OtaLayout::parse(&table, device.info.flash_size)?;
+        let new_table = match (table_choice, &firmware.partition_table) {
+            (TableChoice::Replace, Some(stock)) => match compare_tables(stock, &table, device.info.flash_size)? {
+                None => None,
+                Some(Repartition { blocked: Some(why), .. }) => return Err(Error::Refused(why)),
+                Some(change) => {
+                    check_backup_is_current(device, &backup, &layout)?;
+                    Some((stock.clone(), change.erase))
+                }
+            },
+            _ => {
+                check_table(firmware, &table)?;
+                None
+            }
+        };
         let otadata = device.read_region(layout.otadata, 2 * OTA_SECTOR_LEN)?;
         let plan = plan(&table, &otadata, device.info.flash_size, firmware.image.len())?;
+        let blank: Vec<Vec<u8>> = new_table.iter().flat_map(|(_, erase)| erase).map(|&(_, size)| vec![0xFF; size as usize]).collect();
+        let mut regions: Vec<(u32, &[u8])> = vec![(plan.app_offset, &firmware.image)];
+        if let Some((stock, erase)) = &new_table {
+            // Data, then the table, then the boot entry: until the boot entry changes, the
+            // running firmware still boots, because its app slot and otadata stay where they are.
+            regions.extend(erase.iter().zip(&blank).map(|(&(offset, _), data)| (offset, data.as_slice())));
+            regions.push((PARTITION_TABLE_OFFSET, stock));
+        }
+        regions.push((plan.sector_offset, &plan.sector));
 
         // A reset between the write and the check would boot the new image once, and a
         // reconnect could then catch it before it marks itself valid, so the bootloader might
         // roll it back.
         // App image first: if the write stops early, the old boot entry is untouched.
-        device.write_regions(&[(plan.app_offset, &firmware.image), (plan.sector_offset, &plan.sector)], progress)?;
+        device.write_regions(&regions, progress)?;
         let written = device.read_region(plan.otadata_offset, 2 * OTA_SECTOR_LEN)?;
         if booted_slot(&written) != plan.slot {
             return Err(Error::Refused(format!(
@@ -394,21 +520,54 @@ pub(crate) mod tests {
 
     /// A minimal hash-appended ESP-S3 app image with one segment.
     pub(crate) fn tiny_image() -> Vec<u8> {
+        app_image(&[1, 2, 3, 4, 5, 6, 7, 8])
+    }
+
+    /// A hash-appended ESP-S3 app image with one segment holding `data`.
+    pub(crate) fn app_image(data: &[u8]) -> Vec<u8> {
         let mut image = vec![0u8; HEADER_LEN];
         image[0] = IMAGE_MAGIC;
         image[1] = 1;
         image[12] = 0x09;
         image[23] = 1;
-        let data = [1u8, 2, 3, 4, 5, 6, 7, 8];
         image.extend_from_slice(&0x4200_0020u32.to_le_bytes());
         image.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        image.extend_from_slice(&data);
-        // 24 + 8 + 8 = 40 bytes; the checksum byte closes the block at 48.
-        image.resize(47, 0);
+        image.extend_from_slice(data);
+        // The checksum byte closes the next 16-byte block.
+        image.resize(((image.len() + 16) & !15) - 1, 0);
         image.push(data.iter().fold(CHECKSUM_SEED, |acc, b| acc ^ b));
         let sha = Sha256::digest(&image);
         image.extend_from_slice(&sha);
         image
+    }
+
+    /// The X4 Classic factory table and XTEINK's Licorice 20261124 table, as recorded in
+    /// experiments/x4c-stock-roundtrip.md: they differ only in the subtype at 0xFD0000.
+    fn x4c_table(data_subtype: &str) -> Vec<u8> {
+        PartitionTable::try_from_str(format!(
+            "nvs,data,nvs,0x9000,0x5000\notadata,data,ota,0xe000,0x2000\napp0,app,ota_0,0x10000,0x7E0000\n\
+             app1,app,ota_1,0x7F0000,0x7E0000\n{data_subtype},data,{data_subtype},0xFD0000,0x14000\ncoredump,data,coredump,0xFE4000,0x1C000\n"
+        ))
+        .unwrap()
+        .to_bin()
+        .unwrap()
+    }
+
+    #[test]
+    fn stock_table_may_change_only_data_partitions_which_are_then_erased() {
+        let (factory, licorice) = (x4c_table("spiffs"), x4c_table("littlefs"));
+        assert_eq!(compare_tables(&licorice, &licorice, FLASH).unwrap(), None);
+
+        let change = compare_tables(&licorice, &factory, FLASH).unwrap().unwrap();
+        assert_eq!(change.erase, [(0xFD0000, 0x14000)], "only the changed data partition, not nvs or coredump");
+        assert_eq!(change.blocked, None);
+        assert_eq!(change.changes.len(), 1);
+        assert!(change.changes[0].contains("spiffs") && change.changes[0].contains("littlefs"), "{:?}", change.changes);
+
+        // CrossInk's X4 layout moves app1 to 0x650000: writing the stock table there would leave
+        // the running firmware outside its slot.
+        let moved = compare_tables(&licorice, &crossink_table(), FLASH).unwrap().unwrap();
+        assert!(moved.blocked.is_some());
     }
 
     #[test]

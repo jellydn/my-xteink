@@ -112,10 +112,10 @@ pub fn check_restore_target(manifest: &Manifest, device: &DeviceInfo) -> Result<
     Ok(())
 }
 
-/// The newest verified backup of the device with `mac` in `library`. Any code that writes
-/// firmware must call this first and stop on an error.
-pub fn require_verified_backup(library: &Path, mac: &str) -> Result<Backup> {
-    let mut candidates: Vec<Backup> = std::fs::read_dir(library)
+/// Backups of the device with `mac` in `library` that have a manifest, newest first. They are
+/// not verified yet.
+fn backups_of(library: &Path, mac: &str) -> Vec<Backup> {
+    let mut found: Vec<Backup> = std::fs::read_dir(library)
         .into_iter()
         .flatten()
         .flatten()
@@ -124,8 +124,14 @@ pub fn require_verified_backup(library: &Path, mac: &str) -> Result<Backup> {
         .filter_map(|path| Backup::open(&path).ok())
         .filter(|backup| backup.manifest.mac.eq_ignore_ascii_case(mac))
         .collect();
-    candidates.sort_by_key(|backup| std::cmp::Reverse(backup.manifest.created_unix));
-    candidates
+    found.sort_by_key(|backup| std::cmp::Reverse(backup.manifest.created_unix));
+    found
+}
+
+/// The newest verified backup of the device with `mac` in `library`. Any code that writes
+/// firmware must call this first and stop on an error.
+pub fn require_verified_backup(library: &Path, mac: &str) -> Result<Backup> {
+    backups_of(library, mac)
         .into_iter()
         .find(|backup| backup.load_verified_image().is_ok())
         .ok_or_else(|| {
@@ -134,6 +140,17 @@ pub fn require_verified_backup(library: &Path, mac: &str) -> Result<Backup> {
                 library.display()
             ))
         })
+}
+
+/// The oldest verified backup of the device with `mac` that does not boot a CrossInk build:
+/// normally the one taken before any custom firmware went on. Stock images carry no reliable
+/// name, so this is a best guess, and the sheet names the backup for the user to judge.
+pub fn stock_backup(library: &Path, mac: &str) -> Option<Backup> {
+    backups_of(library, mac).into_iter().rev().find(|backup| {
+        backup.load_verified_image().is_ok_and(|image| {
+            crate::firmware::booted_app(&image).is_some_and(|app| crate::device::Model::named_in(app).is_none())
+        })
+    })
 }
 
 /// Where backups are kept, so the flashing guard can find them. `XTEINK_BACKUP_DIR` overrides it.
@@ -232,6 +249,40 @@ mod tests {
         assert!(check_restore_target(&manifest, &device(MAC, 128)).is_err());
         let s3 = DeviceInfo { chip: "esp32s3".into(), ..device(MAC, 64) };
         assert!(check_restore_target(&manifest, &s3).is_err());
+    }
+
+    /// A 192 KiB flash: table at 0x8000, blank otadata at 0xE000 (boots slot 0), and `app` in
+    /// app0 at 0x10000.
+    fn flash_booting(app: &[u8]) -> Vec<u8> {
+        let table = esp_idf_part::PartitionTable::try_from_str(
+            "otadata,data,ota,0xe000,0x2000\napp0,app,ota_0,0x10000,0x10000\napp1,app,ota_1,0x20000,0x10000\n",
+        )
+        .unwrap()
+        .to_bin()
+        .unwrap();
+        let mut flash = vec![0xFF; 0x30000];
+        flash[0x8000..0x8000 + table.len()].copy_from_slice(&table);
+        flash[0x10000..0x10000 + app.len()].copy_from_slice(app);
+        flash
+    }
+
+    #[test]
+    fn stock_backup_is_the_oldest_that_does_not_boot_crossink() {
+        use crate::firmware::tests::app_image;
+        let dir = tempfile::tempdir().unwrap();
+        let info = device(MAC, 0x30000);
+        let crossink = flash_booting(&app_image(b"usb CrossInk_X4_Classic\0"));
+        let stock = flash_booting(&app_image(b"XTOS Licorice"));
+        Backup::write(dir.path(), &info, &crossink, 100).unwrap();
+        let first_stock = Backup::write(dir.path(), &info, &stock, 200).unwrap();
+        Backup::write(dir.path(), &info, &stock, 300).unwrap();
+        Backup::write(dir.path(), &info, &crossink, 400).unwrap();
+
+        assert_eq!(stock_backup(dir.path(), MAC).unwrap().manifest_path, first_stock.manifest_path);
+        // A damaged copy does not count, so the next stock backup is offered.
+        std::fs::write(first_stock.image_path(), b"damaged").unwrap();
+        assert_eq!(stock_backup(dir.path(), MAC).unwrap().manifest.created_unix, 300);
+        assert!(stock_backup(dir.path(), "11:22:33:44:55:66").is_none());
     }
 
     #[test]
