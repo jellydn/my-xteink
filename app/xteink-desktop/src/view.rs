@@ -97,7 +97,7 @@ fn device_facts(s: &State, info: &DeviceInfo, p: Paint) -> Vec<El> {
         fact(p, "flash", "Flash size", &mib(info.flash_size.into())),
         fact(p, "features", "Features", &info.features.join(", ")),
         model_picker(s, info, p),
-        text(model.0).key("model").w_full().wrap().font(type_::BODY).color(model.1),
+        text(model.0).key("model-hint").w_full().wrap().font(type_::BODY).color(model.1),
         text(guard.0).key("guard").w_full().wrap().font(type_::BODY).color(guard.1),
     ]
 }
