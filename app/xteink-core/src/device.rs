@@ -30,17 +30,56 @@ pub struct DeviceInfo {
     pub revision: Option<String>,
     pub mac: String,
     pub flash_size: u32,
+    /// espflash's chip features, such as embedded PSRAM. Shown so readers can be compared;
+    /// nothing is known yet that sets the X4 Classic apart from the X4 Pro here.
+    pub features: Vec<String>,
 }
 
 impl DeviceInfo {
     /// The XTEINK models built on this chip. The X4 Classic and X4 Pro share the ESP32-S3 but
-    /// need different firmware images, so only the user can tell those two apart.
-    pub fn models(&self) -> Option<&'static str> {
+    /// need different firmware images, so the chip alone cannot tell those two apart.
+    pub fn models(&self) -> &'static [Model] {
         match self.chip.as_str() {
-            "esp32c3" => Some("X4"),
-            "esp32s3" => Some("X4 Classic or X4 Pro"),
-            _ => None,
+            "esp32c3" => &[Model::X4],
+            "esp32s3" => &[Model::X4Classic, Model::X4Pro],
+            _ => &[],
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Model {
+    X4,
+    X4Classic,
+    X4Pro,
+}
+
+impl Model {
+    pub fn name(self) -> &'static str {
+        match self {
+            Model::X4 => "X4",
+            Model::X4Classic => "X4 Classic",
+            Model::X4Pro => "X4 Pro",
+        }
+    }
+
+    /// The USB product name CrossInk builds into its image for this model. The X4 build is
+    /// shared with the X3, so it has no model name of its own.
+    fn crossink_product(self) -> Option<&'static [u8]> {
+        match self {
+            Model::X4 => None,
+            Model::X4Classic => Some(b"CrossInk_X4_Classic"),
+            Model::X4Pro => Some(b"CrossInk_X4_Pro"),
+        }
+    }
+
+    /// The ESP32-S3 model whose CrossInk USB product name appears in `bytes`: a firmware image,
+    /// or the USB product string of a reader that runs CrossInk.
+    pub fn named_in(bytes: &[u8]) -> Option<Model> {
+        [Model::X4Classic, Model::X4Pro].into_iter().find(|model| {
+            let name = model.crossink_product().unwrap();
+            bytes.windows(name.len()).any(|w| w == name)
+        })
     }
 }
 
@@ -92,6 +131,7 @@ impl Device {
             revision: raw.revision.map(|(major, minor)| format!("v{major}.{minor}")),
             mac,
             flash_size: raw.flash_size.size(),
+            features: raw.features,
         };
         Ok(Device { flasher, info })
     }

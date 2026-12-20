@@ -187,6 +187,7 @@ mod tests {
             revision: Some("v0.4".into()),
             mac: mac.into(),
             flash_size,
+            features: Vec::new(),
         }
     }
 

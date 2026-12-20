@@ -8,7 +8,7 @@ use esp_idf_part::{AppType, DataType, PartitionTable, SubType, Type};
 use sha2::{Digest, Sha256};
 
 use crate::backup;
-use crate::device::{Device, Progress};
+use crate::device::{Device, DeviceInfo, Model, Progress};
 use crate::ports::Port;
 use crate::{Error, Result};
 
@@ -34,6 +34,8 @@ pub struct Firmware {
     pub name: String,
     /// The chip the image was built for, in espflash's naming, such as `esp32s3`.
     pub chip: &'static str,
+    /// The model the image names, when it is a CrossInk build for the X4 Classic or X4 Pro.
+    pub model: Option<Model>,
     pub sha256: String,
     pub image: Vec<u8>,
 }
@@ -88,7 +90,35 @@ impl Firmware {
         }
 
         let sha256 = Sha256::digest(&image).iter().map(|b| format!("{b:02x}")).collect();
-        Ok(Firmware { name, chip, sha256, image })
+        let model = Model::named_in(&image);
+        Ok(Firmware { name, chip, model, sha256, image })
+    }
+}
+
+/// Refuses an image for another chip or model. The X4 Classic and X4 Pro share a chip, so on
+/// those the image must name the model the user chose.
+pub fn check_install(firmware: &Firmware, device: &DeviceInfo, model: Model) -> Result<()> {
+    if !device.models().contains(&model) {
+        return Err(Error::Refused(format!("The connected {} cannot be an {}.", device.chip, model.name())));
+    }
+    if firmware.chip != device.chip {
+        return Err(Error::Refused(format!(
+            "{} is built for an {}, but the device is an {}.",
+            firmware.name, firmware.chip, device.chip
+        )));
+    }
+    match firmware.model {
+        Some(named) if named != model => Err(Error::Refused(format!(
+            "{} is built for the {}, but this reader is an {}.",
+            firmware.name,
+            named.name(),
+            model.name()
+        ))),
+        None if device.models().len() > 1 => Err(Error::Refused(format!(
+            "{} does not say whether it is for the X4 Classic or the X4 Pro, so the app cannot check it.",
+            firmware.name
+        ))),
+        _ => Ok(()),
     }
 }
 
@@ -195,17 +225,18 @@ fn entry_crc(seq: u32) -> u32 {
 }
 
 /// Installs `firmware` on the device on `port` into its inactive OTA slot and returns that slot.
-/// Refuses without a verified backup of this device in `library`, or for another chip.
-/// The caller must have asked the user first.
-pub fn install(port: &Port, library: &Path, firmware: &Firmware, progress: &mut dyn FnMut(Progress)) -> Result<u32> {
+/// Refuses without a verified backup of this device in `library`, or for another chip or
+/// `model`. The caller must have asked the user first.
+pub fn install(
+    port: &Port,
+    library: &Path,
+    firmware: &Firmware,
+    model: Model,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<u32> {
     let mut device = Device::connect(port)?;
     backup::require_verified_backup(library, &device.info.mac)?;
-    if firmware.chip != device.info.chip {
-        return Err(Error::Refused(format!(
-            "{} is built for an {}, but the device is an {}.",
-            firmware.name, firmware.chip, device.info.chip
-        )));
-    }
+    check_install(firmware, &device.info, model)?;
     let table = device.read_region(PARTITION_TABLE_OFFSET, PARTITION_TABLE_LEN)?;
     let layout = OtaLayout::parse(&table, device.info.flash_size)?;
     let otadata = device.read_region(layout.otadata, 2 * OTA_SECTOR_LEN)?;
@@ -315,6 +346,36 @@ mod tests {
         let sha = Sha256::digest(&image);
         image.extend_from_slice(&sha);
         image
+    }
+
+    #[test]
+    fn classic_and_pro_images_install_only_on_the_chosen_model() {
+        let s3 = DeviceInfo {
+            port: "/dev/cu.usbmodem1101".into(),
+            chip: "esp32s3".into(),
+            revision: Some("v0.2".into()),
+            mac: "AA:BB:CC:DD:EE:FF".into(),
+            flash_size: FLASH,
+            features: Vec::new(),
+        };
+        let firmware = |marker: &[u8]| {
+            let mut image = tiny_image();
+            image.extend_from_slice(marker);
+            Firmware { name: "fw.bin".into(), chip: "esp32s3", model: Model::named_in(&image), sha256: String::new(), image }
+        };
+        let classic = firmware(b"\0CrossInk_X4_Classic\0");
+        assert_eq!(classic.model, Some(Model::X4Classic));
+        assert!(check_install(&classic, &s3, Model::X4Classic).is_ok());
+        assert!(matches!(check_install(&classic, &s3, Model::X4Pro), Err(Error::Refused(why)) if why.contains("X4 Classic")));
+        assert_eq!(firmware(b"CrossInk_X4_Pro").model, Some(Model::X4Pro));
+        // No model name: the chip cannot settle it, so refuse.
+        assert!(check_install(&firmware(b""), &s3, Model::X4Classic).is_err());
+        // An X4 (ESP32-C3) image on the S3, and an X4 choice for an S3, are both refused.
+        let c3_image = Firmware { chip: "esp32c3", ..firmware(b"") };
+        let c3 = DeviceInfo { chip: "esp32c3".into(), ..s3.clone() };
+        assert!(check_install(&c3_image, &c3, Model::X4).is_ok());
+        assert!(check_install(&c3_image, &s3, Model::X4Classic).is_err());
+        assert!(check_install(&classic, &s3, Model::X4).is_err());
     }
 
     #[test]

@@ -33,8 +33,12 @@ The first build downloads and compiles Rune, which takes several minutes.
 3. Click **Read chip info**. The app connects to the ROM loader and shows the chip, MAC and flash
    size. Connecting restarts the reader into download mode. It boots its firmware again after
    each operation.
-   - `esp32c3` shows the X4. `esp32s3` shows "X4 Classic or X4 Pro": both use that chip, but
-     their firmware images are not interchangeable, so you must know your model.
+   - `esp32c3` is the X4.
+   - `esp32s3` is the X4 Classic or the X4 Pro. The chip, flash size and stock USB name
+     (`USB JTAG_serial debug unit`) are the same on both, so choose **X4 Classic** or **X4 Pro**
+     from the label on the back. If the reader already runs CrossInk, the app preselects the
+     model from its USB name (`CrossInk_X4_Classic` or `CrossInk_X4_Pro`). The card also shows
+     the chip features, such as embedded PSRAM, so readers can be compared.
    - Any other chip shows a red warning.
 4. Click **Back up full flash**. The app reads the whole flash (bootloader, partition table,
    both app slots, settings), checks it, and saves it in the backup folder (see below).
@@ -50,7 +54,9 @@ describes.
 **Install firmware…** is enabled only when the flashing guard found a verified backup of the
 connected device. Choose an app image such as CrossInk's `firmware-x4-classic-<version>.bin`
 from its [releases](https://github.com/uxjulia/CrossInk/releases). Do not choose a merged
-full-flash image. A sheet shows the file, its chip and SHA-256, and the backup. Nothing is
+full-flash image. The button also needs a chosen model. On an X4 Classic or X4 Pro the image must
+name that model (CrossInk images contain `CrossInk_X4_Classic` or `CrossInk_X4_Pro`), so an
+image without a model name, such as a CrossPoint build, is refused there for now. A sheet shows the file, its chip and SHA-256, and the backup. Nothing is
 written until you click **Install firmware**.
 
 The app installs the way CrossInk's Inky web flasher does:
@@ -135,7 +141,8 @@ cargo run -p xteink-desktop -- --scene detected --snap target/detected.png
 cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 ```
 
-Scenes: `detected`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`.
+Scenes: `detected`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
+`confirm-install`, `pick-model`, `wrong-model`.
 
 ## Known limits and open questions
 

@@ -4,7 +4,7 @@
 use rune::tok::{self, Theme, radius, space, type_};
 use rune::{Color, Cx, El, col, el, row, text};
 use xteink_core::backup::Backup;
-use xteink_core::device::{DeviceInfo, Step};
+use xteink_core::device::{DeviceInfo, Model, Step};
 use xteink_core::firmware::Firmware;
 use xteink_core::ports::Port;
 
@@ -24,7 +24,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let header = row().key("header").w_full().justify_between().center_y()
         .child(col().gap(space::S1)
             .child(text("XTEINK X4").font(rune::tok::TextStyle::new(18.0, 600.0)).color(p.t.text))
-            .child(text("Backup, restore and firmware install for CrossPoint and CrossInk readers").font(type_::BODY).color(p.t.text_secondary)))
+            .child(text("Backup, restore and firmware install for CrossInk and CrossPoint").font(type_::BODY).color(p.t.text_secondary)))
         .child(button(p, "rescan", "Rescan", Kind::Plain, s.busy.is_none(), |s: &mut State, _| s.rescan()));
 
     col().key("root").w_full().h_full().padding(space::S6).gap(space::S3).fill(p.t.bg)
@@ -68,7 +68,7 @@ fn device_card(s: &State, p: Paint) -> El {
             .key("device-hint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary)],
         Some(info) => device_facts(s, info, p),
     };
-    let guarded = ready && matches!(s.guard, Some(Ok(_)));
+    let guarded = ready && s.model.is_some() && matches!(s.guard, Some(Ok(_)));
     // Reads on one row, writes on the next, so the two kinds of action stay apart.
     let reads = row().key("read-actions").gap(space::S2)
         .child(button(p, "read-info", "Read chip info", Kind::Plain, ready, |s: &mut State, _| s.read_info()))
@@ -81,9 +81,10 @@ fn device_card(s: &State, p: Paint) -> El {
 
 fn device_facts(s: &State, info: &DeviceInfo, p: Paint) -> Vec<El> {
     let chip = format!("{} {}", info.chip, info.revision.as_deref().unwrap_or(""));
-    let model = match info.models() {
-        Some(models) => (format!("This chip is in the {models}. Install only firmware built for your exact model."), p.good),
-        None => (format!("Not an XTEINK X4-family chip ({}). Do not flash reader firmware to it.", info.chip), p.danger),
+    let model = match (info.models(), s.model) {
+        ([], _) => (format!("Not an XTEINK X4-family chip ({}). Do not flash reader firmware to it.", info.chip), p.danger),
+        (_, Some(model)) => (format!("Model: {}. Install only firmware built for it.", model.name()), p.good),
+        (_, None) => ("The X4 Classic and X4 Pro use the same chip. Choose your model from the label on the back.".to_string(), p.t.text),
     };
     let guard = match &s.guard {
         Some(Ok(image)) => (format!("Flashing allowed: verified backup {image}"), p.good),
@@ -94,9 +95,26 @@ fn device_facts(s: &State, info: &DeviceInfo, p: Paint) -> Vec<El> {
         fact(p, "chip", "Chip", &chip),
         fact(p, "mac", "MAC", &info.mac),
         fact(p, "flash", "Flash size", &mib(info.flash_size.into())),
+        fact(p, "features", "Features", &info.features.join(", ")),
+        model_picker(s, info, p),
         text(model.0).key("model").w_full().wrap().font(type_::BODY).color(model.1),
         text(guard.0).key("guard").w_full().wrap().font(type_::BODY).color(guard.1),
     ]
+}
+
+/// One radio button per model this chip can be; only the ESP32-S3 offers a choice.
+fn model_picker(s: &State, info: &DeviceInfo, p: Paint) -> El {
+    let choices = info.models().iter().map(|&model| {
+        let on = s.model == Some(model);
+        el().key(format!("model-{}", model.name())).role("radio").label(model.name()).checked(on)
+            .focusable(info.models().len() > 1).h(28.0).px(space::S3).center().radius(radius::MD)
+            .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
+            .on_press(move |s: &mut State| s.model = Some(model))
+            .child(text(model.name()).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
+    });
+    row().key("model").w_full().gap(space::S3).center_y()
+        .child(text("Model").w(90.0).font(type_::LABEL).color(p.t.text_secondary))
+        .child(row().role("radiogroup").label("Model").gap(space::S2).children(choices))
 }
 
 fn status(s: &State, p: Paint) -> Option<El> {
@@ -145,16 +163,15 @@ fn install_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
         _ => "none",
     };
     let body = format!(
-        "This writes {} ({}) into the app slot that is not running on {port}, then makes the reader boot it. The firmware running now stays in the other slot.\n\nImage built for: {}. SHA-256 {}…\nVerified backup: {backup}.\n\nThe X4 Classic and X4 Pro share a chip, so check that the file is built for your model. The app checks the backup, chip and partition table again before writing, and the device MD5 after.",
-        chosen.name, mib(chosen.image.len() as u64), chosen.chip, &chosen.sha256[..16]
+        "This writes {} ({}) into the app slot that is not running on {port}, then makes the reader boot it. The firmware running now stays in the other slot.\n\nImage built for: {}, {}. SHA-256 {}…\nReader: {}.\nVerified backup: {backup}.\n\nThe app checks the backup, chip, model and partition table again before writing, and the device MD5 after.",
+        chosen.name, mib(chosen.image.len() as u64), chosen.chip, chosen.model.map_or("model not named", Model::name),
+        &chosen.sha256[..16], s.model.map_or("model not chosen", Model::name)
     );
-    let refusal = match (&s.device, &s.guard) {
-        (None, _) | (_, None) => Some("Read chip info first, so the app can check the chip and the backup.".to_string()),
-        (_, Some(Err(why))) => Some(format!("Flashing blocked: {why}")),
-        (Some(info), _) if info.chip != chosen.chip => {
-            Some(format!("This image is built for an {}, but the device is an {}.", chosen.chip, info.chip))
-        }
-        _ => None,
+    let refusal = match (&s.device, &s.guard, s.model) {
+        (None, _, _) | (_, None, _) => Some("Read chip info first, so the app can check the chip and the backup.".to_string()),
+        (_, Some(Err(why)), _) => Some(format!("Flashing blocked: {why}")),
+        (_, _, None) => Some("Choose the reader's model first.".to_string()),
+        (Some(info), _, Some(model)) => xteink_core::firmware::check_install(chosen, info, model).err().map(|e| e.to_string()),
     };
     let install = button(p, "confirm-install", "Install firmware", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.install_confirmed());
     sheet(p, "Install firmware on the reader?", body, refusal, install, |s| s.install = None)
@@ -239,9 +256,34 @@ pub const SCENES: &[Scene] = &[
             info.chip = "esp32s3".into();
             info.revision = Some("v0.2".into());
         }
+        s.model = Some(Model::X4Classic);
         s.install = Some(Firmware {
             name: "firmware-x4-classic-2.1.0-4eefdc6-RC.bin".into(),
             chip: "esp32s3",
+            model: Some(Model::X4Classic),
+            sha256: "a9cf917ea91bbcedc1b87aa21f7515189f0219b4f28cf49c64bfb68f76bc1ce6".into(),
+            image: vec![0; 5_718_320],
+        });
+    }),
+    ("pick-model", |s| {
+        demo_device(s);
+        if let Some(info) = &mut s.device {
+            info.chip = "esp32s3".into();
+            info.revision = Some("v0.2".into());
+        }
+        s.model = None;
+    }),
+    ("wrong-model", |s| {
+        demo_device(s);
+        if let Some(info) = &mut s.device {
+            info.chip = "esp32s3".into();
+            info.revision = Some("v0.2".into());
+        }
+        s.model = Some(Model::X4Pro);
+        s.install = Some(Firmware {
+            name: "firmware-x4-classic-2.1.0-4eefdc6-RC.bin".into(),
+            chip: "esp32s3",
+            model: Some(Model::X4Classic),
             sha256: "a9cf917ea91bbcedc1b87aa21f7515189f0219b4f28cf49c64bfb68f76bc1ce6".into(),
             image: vec![0; 5_718_320],
         });
@@ -266,7 +308,9 @@ fn demo_device(s: &mut State) {
         revision: Some("v0.4".into()),
         mac: "AA:BB:CC:DD:EE:FF".into(),
         flash_size: 16 << 20,
+        features: vec!["WiFi".into(), "BLE".into(), "Embedded PSRAM 8MB (AP_3v3)".into()],
     });
+    s.model = Some(Model::X4);
     s.guard = Some(Ok("x4-aabbccddeeff-1766200000.bin".into()));
     s.notice = None;
 }

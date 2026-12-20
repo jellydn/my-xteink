@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use rune::{App, AppSpec, FileDialogOptions, Tx, Waker};
 use xteink_core::backup::{self, Backup};
-use xteink_core::device::{Device, DeviceInfo, Progress};
+use xteink_core::device::{Device, DeviceInfo, Model, Progress};
 use xteink_core::firmware::{self, Firmware};
 use xteink_core::ports::{self, Port};
 
@@ -22,6 +22,9 @@ pub struct State {
     ports: Vec<Port>,
     selected: Option<usize>,
     device: Option<DeviceInfo>,
+    /// The reader model. The chip settles it for the X4; for an ESP32-S3 the user picks the
+    /// X4 Classic or X4 Pro, or a reader running CrossInk names it in its USB product string.
+    model: Option<Model>,
     /// The flashing guard's answer for `device`: the verified backup's file name, or why not.
     guard: Option<Result<String, String>>,
     busy: Option<Busy>,
@@ -63,6 +66,7 @@ impl State {
             ports: Vec::new(),
             selected: None,
             device: None,
+            model: None,
             guard: None,
             busy: None,
             confirm: None,
@@ -90,6 +94,7 @@ impl State {
             Err(e) => self.notice = Some(Notice::Error(format!("Cannot list serial ports: {e}"))),
         }
         self.device = None;
+        self.model = None;
         self.guard = None;
     }
 
@@ -97,6 +102,7 @@ impl State {
         if self.selected != Some(index) {
             self.selected = Some(index);
             self.device = None;
+            self.model = None;
             self.guard = None;
         }
     }
@@ -172,9 +178,9 @@ impl State {
 
     /// Called only from the install sheet's confirm button.
     fn install_confirmed(&mut self) {
-        let Some(chosen) = self.install.take() else { return };
+        let (Some(chosen), Some(model)) = (self.install.take(), self.model) else { return };
         self.spawn("Installing firmware", move |port, library, send| {
-            let result = firmware::install(&port, &library, &chosen, &mut |p| send(Event::Progress(p)));
+            let result = firmware::install(&port, &library, &chosen, model, &mut |p| send(Event::Progress(p)));
             Event::Installed(result.map_err(|e| e.to_string()))
         });
     }
@@ -190,6 +196,13 @@ impl State {
         match event {
             Event::Progress(_) => {}
             Event::Info(Ok((info, guard))) => {
+                // The USB product string is the running firmware's, read by the scan before
+                // the chip was reset into its loader.
+                let product = self.port().and_then(|port| port.usb.product.clone()).unwrap_or_default();
+                self.model = match info.models() {
+                    [only] => Some(*only),
+                    models => Model::named_in(product.as_bytes()).filter(|m| models.contains(m)),
+                };
                 self.device = Some(info);
                 self.guard = Some(guard);
             }
