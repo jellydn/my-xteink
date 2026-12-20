@@ -8,7 +8,7 @@ Inspired by [Learn in Public](https://learninpublic.org/) and [my-ai-tools](http
 
 ## Current setup
 
-- Device: XTEINK X4 Classic (X4C), on the way.
+- Device: XTEINK X4 Classic (X4C), now in hand; first hands-on notes in [experiments/device-comparison.md](experiments/device-comparison.md).
 - Firmware: not yet tested.
 - Host: macOS.
 - Reference device: jailbroken Kindle Paperwhite 4, firmware 5.18.1 (comparison only).

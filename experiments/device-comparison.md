@@ -1,6 +1,18 @@
 # Device comparison: X4 Classic vs Kindle Paperwhite 4
 
-Status: planned (2026-12-17). X4C is in transit. Kindle PW4 is available on firmware 5.18.1 with Inkwell 1.1.0 in daily use; KOReader and the other third-party readers were removed on 2026-12-17. No objective measurements have been recorded for either device yet, and no page-turn numbers are claimed.
+Status: X4C in hand (first notes 2026-12-20); measurements still planned.
+Kindle PW4 is available on firmware 5.18.1 with Inkwell 1.1.0 in daily use;
+KOReader and the other third-party readers were removed on 2026-12-17. No
+objective measurements have been recorded for either device yet, and no
+page-turn numbers are claimed.
+
+**First hands-on notes on the X4C (owner, 2026-12-20).** The vendor stock
+firmware is usable. Apps can be installed or sent from a phone, and updates
+are frequent — both are pluses. Reading customisation on stock is limited,
+and games are weak because the screen is small and the device is not very
+powerful. CrossPoint and CrossInk have now been installed; after a small crop
+adjustment the owner reports a good overall experience and is still testing
+CrossInk. These are subjective first impressions, not measurements.
 
 | Test | X4C stock | X4C CrossPoint | X4C CrossInk | PW4 stock UI | PW4 Inkwell Books |
 |---|---|---|---|---|---|
