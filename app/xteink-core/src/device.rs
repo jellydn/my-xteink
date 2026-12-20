@@ -65,7 +65,8 @@ impl Model {
     }
 
     /// The USB product name CrossInk builds into its image for this model. The X4 build is
-    /// shared with the X3, so it has no model name of its own.
+    /// shared with the X3, so it has no model name of its own. The running reader does not
+    /// report it: CrossInk uses the chip's USB-Serial/JTAG controller, whose name is fixed.
     fn crossink_product(self) -> Option<&'static [u8]> {
         match self {
             Model::X4 => None,
@@ -74,8 +75,7 @@ impl Model {
         }
     }
 
-    /// The ESP32-S3 model whose CrossInk USB product name appears in `bytes`: a firmware image,
-    /// or the USB product string of a reader that runs CrossInk.
+    /// The ESP32-S3 model whose CrossInk USB product name appears in a firmware image.
     pub fn named_in(bytes: &[u8]) -> Option<Model> {
         [Model::X4Classic, Model::X4Pro].into_iter().find(|model| {
             let name = model.crossink_product().unwrap();

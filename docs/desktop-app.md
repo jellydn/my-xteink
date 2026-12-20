@@ -35,10 +35,10 @@ The first build downloads and compiles Rune, which takes several minutes.
    each operation.
    - `esp32c3` is the X4.
    - `esp32s3` is the X4 Classic or the X4 Pro. The chip, flash size and stock USB name
-     (`USB JTAG_serial debug unit`) are the same on both, so choose **X4 Classic** or **X4 Pro**
-     from the label on the back. If the reader already runs CrossInk, the app preselects the
-     model from its USB name (`CrossInk_X4_Classic` or `CrossInk_X4_Pro`). The card also shows
-     the chip features, such as embedded PSRAM, so readers can be compared.
+     (`USB JTAG/serial debug unit`) are the same on both, so choose **X4 Classic** or **X4 Pro**
+     from the label on the back. CrossInk keeps that USB name too: it uses the chip's
+     USB-Serial/JTAG controller, whose name is fixed. The card also shows the chip features so
+     readers can be compared; the owner's X4 Classic reports `WiFi, BLE, Embedded Flash`.
    - Any other chip shows a red warning.
 4. Click **Back up full flash**. The app reads the whole flash (bootloader, partition table,
    both app slots, settings), checks it, and saves it in the backup folder (see below).

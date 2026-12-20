@@ -23,7 +23,7 @@ pub struct State {
     selected: Option<usize>,
     device: Option<DeviceInfo>,
     /// The reader model. The chip settles it for the X4; for an ESP32-S3 the user picks the
-    /// X4 Classic or X4 Pro, or a reader running CrossInk names it in its USB product string.
+    /// X4 Classic or X4 Pro, because both report the chip's fixed USB-Serial/JTAG name.
     model: Option<Model>,
     /// The flashing guard's answer for `device`: the verified backup's file name, or why not.
     guard: Option<Result<String, String>>,
@@ -196,12 +196,9 @@ impl State {
         match event {
             Event::Progress(_) => {}
             Event::Info(Ok((info, guard))) => {
-                // The USB product string is the running firmware's, read by the scan before
-                // the chip was reset into its loader.
-                let product = self.port().and_then(|port| port.usb.product.clone()).unwrap_or_default();
                 self.model = match info.models() {
                     [only] => Some(*only),
-                    models => Model::named_in(product.as_bytes()).filter(|m| models.contains(m)),
+                    _ => None,
                 };
                 self.device = Some(info);
                 self.guard = Some(guard);
