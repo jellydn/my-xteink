@@ -81,6 +81,34 @@ The bootloader, partition table, NVS settings and the other app slot are not tou
 write stops early, the old boot entry still points at the old firmware. To go back fully,
 restore the backup.
 
+## Go back to stock firmware
+
+**The surest way back is your first backup.** If you backed up the reader before you installed
+CrossInk, **Restore from backup…** writes the original stock flash back exactly. It needs no
+download.
+
+**Install stock…** installs XTEINK's stock firmware instead. It has the same guard as **Install
+firmware…**: a verified backup of this device and a chosen model.
+
+1. The app asks XTEINK's server for the stock image for the chosen model. This is the same
+   server that XTEINK's web flasher at <https://xtcloud.xteink.cc/app/firmware-flash> uses
+   (`/api/v2/public/firmware/full-packages/latest?model_code=…`). The server has one build per
+   model: on 2026-12-20, X4 V6.3.27, X4 Classic Licorice 20261124 and X4 Pro Licorice 26102901.
+   Stock firmware then updates itself over Wi-Fi.
+2. The server sends a merged full-flash image. The app takes only the app from its `ota_0` slot,
+   checks the bootloader's chip and the app like any firmware file, and keeps the image's
+   partition table.
+3. The usual install sheet opens. It says that the image is stock firmware. After you confirm,
+   the app installs the way **Install firmware…** does, but first it refuses a reader whose
+   partition table is not the stock one. Stock firmware keeps its data in fixed partitions, so it
+   must not run on another layout. Restore your stock backup in that case.
+
+Stock images do not reliably name their model. Several models use the same build name, and one X4
+Pro build contains X4 Classic text. So the model comes from the request and not from the bytes.
+A stock X4 Classic or X4 Pro file that you choose with **Install firmware…** is refused, because
+it has no CrossInk model name. The unofficial [XTEINK Firmware Archive](https://xtos-archive.notion.site/XTEINK-Firmware-Archive-43462351328781ddaf08e12e766f2def)
+lists more versions, but as encrypted `.xota` OTA packages. The app does not decrypt them.
+
 ## Fonts, dictionaries and sleep images (Phase 4)
 
 These go on the reader's SD card, not into flash, so they need no backup. The app still shows
@@ -183,7 +211,7 @@ device MAC, your Wi-Fi credentials and other settings, and may hold book data.
 
 | Crate | Role |
 | --- | --- |
-| `xteink-core` | No UI. `ports`: USB serial scan and VID/PID match. `device`: espflash session (info, read, write, device-side MD5). `backup`: manifest, verification, restore target check, flashing guard. `firmware`: OTA install. `sdcard`: font, dictionary and sleep-image installs. |
+| `xteink-core` | No UI. `ports`: USB serial scan and VID/PID match. `device`: espflash session (info, read, write, device-side MD5). `backup`: manifest, verification, restore target check, flashing guard. `firmware`: OTA install. `stock`: XTEINK stock image download and app extraction. `catalog`: Inky downloads. `sdcard`: font, dictionary and sleep-image installs. |
 | `xteink-desktop` | Rune window. Device work runs on a worker thread and reports progress to the UI thread. |
 
 ## Check the UI without a device

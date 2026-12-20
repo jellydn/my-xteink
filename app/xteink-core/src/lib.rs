@@ -5,6 +5,7 @@
 //! - [`backup`] stores a full-flash image with a JSON manifest, verifies it, and guards later
 //!   flashing on a verified backup of the same device.
 //! - [`firmware`] installs an app image into the inactive OTA slot, behind that guard.
+//! - [`stock`] fetches XTEINK's stock firmware for [`firmware`] to install.
 //! - [`sdcard`] installs fonts, dictionaries and sleep images on the reader's SD card.
 //! - [`catalog`] downloads font and dictionary packages from Inky's catalog for [`sdcard`].
 
@@ -14,6 +15,7 @@ pub mod device;
 pub mod firmware;
 pub mod ports;
 pub mod sdcard;
+pub mod stock;
 
 mod error;
 

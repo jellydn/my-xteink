@@ -171,6 +171,7 @@ fn device_card(s: &State, p: Paint) -> El {
         .child(button(p, "backup", "Back up full flash", Kind::Primary, ready, |s: &mut State, _| s.back_up()));
     let writes = row().key("write-actions").gap(space::S2)
         .child(button(p, "install", "Install firmware…", Kind::Plain, guarded, |s: &mut State, tx| s.choose_firmware(tx)))
+        .child(button(p, "install-stock", "Install stock…", Kind::Plain, guarded, |s: &mut State, _| s.fetch_stock()))
         .child(button(p, "restore", "Restore from backup…", Kind::Plain, ready, |s: &mut State, tx| s.choose_restore(tx)));
     card(p, "device", "Device").children(body).child(reads).child(writes)
 }
@@ -258,8 +259,13 @@ fn install_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
         Some(Ok(image)) => image.as_str(),
         _ => "none",
     };
+    let stock = if chosen.partition_table.is_some() {
+        "\n\nThis is XTEINK's stock firmware from XTEINK's server. The app installs only its app; the bootloader, partition table and your data stay as they are."
+    } else {
+        ""
+    };
     let body = format!(
-        "This writes {} ({}) into the app slot that is not running on {port}, then makes the reader boot it. The firmware running now stays in the other slot.\n\nImage built for: {}, {}. SHA-256 {}…\nReader: {}.\nVerified backup: {backup}.\n\nThe app checks the backup, chip, model and partition table again before writing, and the device MD5 after.",
+        "This writes {} ({}) into the app slot that is not running on {port}, then makes the reader boot it. The firmware running now stays in the other slot.{stock}\n\nImage built for: {}, {}. SHA-256 {}…\nReader: {}.\nVerified backup: {backup}.\n\nThe app checks the backup, chip, model and partition table again before writing, and the device MD5 after.",
         chosen.name, mib(chosen.image.len() as u64), chosen.chip, chosen.model.map_or("model not named", Model::name),
         &chosen.sha256[..16], s.model.map_or("model not chosen", Model::name)
     );
@@ -359,6 +365,23 @@ pub const SCENES: &[Scene] = &[
             model: Some(Model::X4Classic),
             sha256: "a9cf917ea91bbcedc1b87aa21f7515189f0219b4f28cf49c64bfb68f76bc1ce6".into(),
             image: vec![0; 5_718_320],
+            partition_table: None,
+        });
+    }),
+    ("confirm-stock", |s| {
+        demo_device(s);
+        if let Some(info) = &mut s.device {
+            info.chip = "esp32s3".into();
+            info.revision = Some("v0.2".into());
+        }
+        s.model = Some(Model::X4Classic);
+        s.install = Some(Firmware {
+            name: "Licorice 20261124-X4CLA-PROD-1124_135235_full-29A80203.bin".into(),
+            chip: "esp32s3",
+            model: Some(Model::X4Classic),
+            sha256: "67f84a1eeef215eca9cb766b4de0a735f800f18b27c49b850f39ad5de86086ca".into(),
+            image: vec![0; 6_543_530],
+            partition_table: Some(Vec::new()),
         });
     }),
     ("pick-model", |s| {
@@ -382,6 +405,7 @@ pub const SCENES: &[Scene] = &[
             model: Some(Model::X4Classic),
             sha256: "a9cf917ea91bbcedc1b87aa21f7515189f0219b4f28cf49c64bfb68f76bc1ce6".into(),
             image: vec![0; 5_718_320],
+            partition_table: None,
         });
     }),
     ("sd-card", |s| {

@@ -18,6 +18,7 @@ use xteink_core::device::{Device, DeviceInfo, Model, Progress};
 use xteink_core::firmware::{self, Firmware};
 use xteink_core::ports::{self, Port};
 use xteink_core::sdcard::{self, Install, Kind};
+use xteink_core::stock;
 
 pub struct State {
     library: PathBuf,
@@ -72,6 +73,8 @@ enum Event {
     Installed(Result<u32, String>),
     Copied(Result<String, String>),
     Listed(Collection, Result<Vec<Package>, String>),
+    /// Stock firmware downloaded from XTEINK, ready for the install sheet.
+    Stock(Result<Firmware, String>),
     /// The folder a catalog package was unpacked into.
     Downloaded(Collection, Result<PathBuf, String>),
 }
@@ -278,6 +281,16 @@ impl State {
         });
     }
 
+    /// Downloads XTEINK's stock firmware for the selected model. Nothing is written: the image
+    /// opens the same install sheet, with the same checks, as a file the user picks.
+    fn fetch_stock(&mut self) {
+        let Some(model) = self.model else { return };
+        self.spawn_job("Downloading stock firmware from XTEINK", move |_| {
+            let firmware = stock::latest(model).and_then(|release| stock::download(&release));
+            Event::Stock(firmware.map_err(|e| e.to_string()))
+        });
+    }
+
     /// Called only from the install sheet's confirm button.
     fn install_confirmed(&mut self) {
         let (Some(chosen), Some(model)) = (self.install.take(), self.model) else { return };
@@ -317,6 +330,7 @@ impl State {
                     "Firmware written to app slot {slot} and verified. The reader restarts into it. To go back, restore your backup."
                 )));
             }
+            Event::Stock(Ok(firmware)) => self.install = Some(firmware),
             Event::Listed(collection, packages) => {
                 if let Some(open) = self.catalog.as_mut().filter(|c| c.collection == collection) {
                     open.packages = Some(packages);
@@ -341,7 +355,8 @@ impl State {
             | Event::Restored(Err(e))
             | Event::Installed(Err(e))
             | Event::Copied(Err(e))
-            | Event::Downloaded(_, Err(e)) => {
+            | Event::Downloaded(_, Err(e))
+            | Event::Stock(Err(e)) => {
                 self.notice = Some(Notice::Error(e));
             }
         }

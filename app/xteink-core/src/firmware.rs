@@ -34,10 +34,14 @@ pub struct Firmware {
     pub name: String,
     /// The chip the image was built for, in espflash's naming, such as `esp32s3`.
     pub chip: &'static str,
-    /// The model the image names, when it is a CrossInk build for the X4 Classic or X4 Pro.
+    /// The model the image names, when it is a CrossInk build for the X4 Classic or X4 Pro, or
+    /// the model XTEINK's server published a stock image for.
     pub model: Option<Model>,
     pub sha256: String,
     pub image: Vec<u8>,
+    /// The partition table a stock image was published with. Stock firmware keeps its data in
+    /// fixed partitions, so [`install`] refuses a device whose table is different.
+    pub partition_table: Option<Vec<u8>>,
 }
 
 impl Firmware {
@@ -50,48 +54,66 @@ impl Firmware {
     /// an HTML error page or a truncated download, before any device work starts.
     pub fn from_bytes(name: String, image: Vec<u8>) -> Result<Self> {
         let refuse = |why: &str| Err(Error::Refused(format!("{name} is not a usable firmware image: {why}.")));
-        if image.len() < HEADER_LEN || image[0] != IMAGE_MAGIC {
-            return refuse("it does not start with an ESP image header");
-        }
-        let chip = match u16::from_le_bytes([image[12], image[13]]) {
-            0x0005 => "esp32c3",
-            0x0009 => "esp32s3",
-            id => return refuse(&format!("it is built for chip ID {id:#06x}, not an ESP32-C3 or ESP32-S3")),
+        let shape = match ImageShape::read(&image) {
+            Ok(shape) => shape,
+            Err(why) => return refuse(&why),
         };
-
-        let mut checksum = CHECKSUM_SEED;
-        let mut pos = HEADER_LEN;
-        for _ in 0..image[1] {
-            // Subtract from the remaining length so a huge declared size cannot overflow.
-            if image.len() - pos < SEGMENT_HEADER_LEN {
-                return refuse("a segment header runs past the end of the file");
-            }
-            let len = u32::from_le_bytes(image[pos + 4..pos + 8].try_into().unwrap()) as usize;
-            pos += SEGMENT_HEADER_LEN;
-            if len > image.len() - pos {
-                return refuse("a segment runs past the end of the file");
-            }
-            checksum = image[pos..pos + len].iter().fold(checksum, |acc, b| acc ^ b);
-            pos += len;
+        if image.len() != shape.len {
+            return refuse(&format!("the header describes {} bytes but the file has {}", shape.len, image.len()));
         }
-        // The checksum byte ends a 16-byte aligned block; a SHA-256 of everything before it may follow.
-        let checksum_end = (pos + 16) & !15;
-        let hash_appended = image[23] & 1 == 1;
-        let expected_len = checksum_end + if hash_appended { SHA_TRAILER_LEN } else { 0 };
-        if image.len() != expected_len {
-            return refuse(&format!("the header describes {expected_len} bytes but the file has {}", image.len()));
-        }
-        if image[checksum_end - 1] != checksum {
+        if image[shape.checksum_at] != shape.checksum {
             return refuse("the segment checksum does not match");
         }
-        let (body, trailer) = image.split_at(image.len() - if hash_appended { SHA_TRAILER_LEN } else { 0 });
-        if hash_appended && Sha256::digest(body).as_slice() != trailer {
+        let (body, trailer) = image.split_at(shape.checksum_at + 1);
+        if !trailer.is_empty() && Sha256::digest(body).as_slice() != trailer {
             return refuse("its SHA-256 trailer does not match; the file is damaged");
         }
 
         let sha256 = Sha256::digest(&image).iter().map(|b| format!("{b:02x}")).collect();
         let model = Model::named_in(&image);
-        Ok(Firmware { name, chip, model, sha256, image })
+        Ok(Firmware { name, chip: shape.chip, model, sha256, image, partition_table: None })
+    }
+}
+
+/// What an ESP app image's header and segment list say about it, read without trusting them.
+pub(crate) struct ImageShape {
+    pub chip: &'static str,
+    /// The whole image, including the SHA-256 trailer when the header announces one.
+    pub len: usize,
+    checksum_at: usize,
+    checksum: u8,
+}
+
+impl ImageShape {
+    /// `bytes` may continue past the image, as in a merged full-flash image.
+    pub fn read(bytes: &[u8]) -> std::result::Result<Self, String> {
+        if bytes.len() < HEADER_LEN || bytes[0] != IMAGE_MAGIC {
+            return Err("it does not start with an ESP image header".into());
+        }
+        let chip = match u16::from_le_bytes([bytes[12], bytes[13]]) {
+            0x0005 => "esp32c3",
+            0x0009 => "esp32s3",
+            id => return Err(format!("it is built for chip ID {id:#06x}, not an ESP32-C3 or ESP32-S3")),
+        };
+        let mut checksum = CHECKSUM_SEED;
+        let mut pos = HEADER_LEN;
+        for _ in 0..bytes[1] {
+            // Subtract from the remaining length so a huge declared size cannot overflow.
+            if bytes.len() - pos < SEGMENT_HEADER_LEN {
+                return Err("a segment header runs past the end of the file".into());
+            }
+            let len = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
+            pos += SEGMENT_HEADER_LEN;
+            if len > bytes.len() - pos {
+                return Err("a segment runs past the end of the file".into());
+            }
+            checksum = bytes[pos..pos + len].iter().fold(checksum, |acc, b| acc ^ b);
+            pos += len;
+        }
+        // The checksum byte ends a 16-byte aligned block; a SHA-256 of everything before it may follow.
+        let checksum_end = (pos + 16) & !15;
+        let len = checksum_end + if bytes[23] & 1 == 1 { SHA_TRAILER_LEN } else { 0 };
+        Ok(ImageShape { chip, len, checksum_at: checksum_end - 1, checksum })
     }
 }
 
@@ -119,6 +141,20 @@ pub fn check_install(firmware: &Firmware, device: &DeviceInfo, model: Model) -> 
             firmware.name
         ))),
         _ => Ok(()),
+    }
+}
+
+/// Refuses a stock image on a device whose partition table differs from the one it was published
+/// with, such as an X4 whose table CrossPoint or another firmware changed.
+pub fn check_table(firmware: &Firmware, device_table: &[u8]) -> Result<()> {
+    let Some(expected) = &firmware.partition_table else { return Ok(()) };
+    let parse = |bytes: &[u8]| PartitionTable::try_from_bytes(bytes).ok();
+    match (parse(expected), parse(device_table)) {
+        (Some(want), Some(have)) if want == have => Ok(()),
+        _ => Err(Error::Refused(format!(
+            "{} was published with another partition table than this reader has. Restore your stock backup instead.",
+            firmware.name
+        ))),
     }
 }
 
@@ -238,6 +274,7 @@ pub fn install(
     backup::require_verified_backup(library, &device.info.mac)?;
     check_install(firmware, &device.info, model)?;
     let table = device.read_region(PARTITION_TABLE_OFFSET, PARTITION_TABLE_LEN)?;
+    check_table(firmware, &table)?;
     let layout = OtaLayout::parse(&table, device.info.flash_size)?;
     let otadata = device.read_region(layout.otadata, 2 * OTA_SECTOR_LEN)?;
     let plan = plan(&table, &otadata, device.info.flash_size, firmware.image.len())?;
@@ -259,7 +296,7 @@ pub fn install(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const FLASH: u32 = 16 << 20;
@@ -355,7 +392,7 @@ mod tests {
     }
 
     /// A minimal hash-appended ESP-S3 app image with one segment.
-    fn tiny_image() -> Vec<u8> {
+    pub(crate) fn tiny_image() -> Vec<u8> {
         let mut image = vec![0u8; HEADER_LEN];
         image[0] = IMAGE_MAGIC;
         image[1] = 1;
@@ -386,7 +423,7 @@ mod tests {
         let firmware = |marker: &[u8]| {
             let mut image = tiny_image();
             image.extend_from_slice(marker);
-            Firmware { name: "fw.bin".into(), chip: "esp32s3", model: Model::named_in(&image), sha256: String::new(), image }
+            Firmware { name: "fw.bin".into(), chip: "esp32s3", model: Model::named_in(&image), sha256: String::new(), image, partition_table: None }
         };
         let classic = firmware(b"\0CrossInk_X4_Classic\0");
         assert_eq!(classic.model, Some(Model::X4Classic));
