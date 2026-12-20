@@ -123,9 +123,13 @@ firmware…**: a verified backup of this device and a chosen model.
 
    The X4 Classic tested on 2026-12-20 has this mismatch: its factory table has `spiffs` at
    `0xFD0000`, and XTEINK's current image expects `littlefs` there (see
-   [the test](../experiments/x4c-stock-roundtrip.md)). **Replace table…** is not tested on a
-   reader yet. The app does not change the bootloader, so a newer stock app runs on the
-   reader's factory bootloader.
+   [the test](../experiments/x4c-stock-roundtrip.md)). **Replace table…** was tested on that
+   reader and **stock did not boot**. The write and its checks passed, but Licorice 20261124
+   hung before it marked itself valid. At the manual restart, the bootloader rolled back to the
+   previous slot (CrossInk). The new table and the erased data partition stayed, so the reader
+   needed **Restore from backup…** to get its old table and data back. The app does not change
+   the bootloader, so the stock app runs on the reader's factory bootloader; this is a likely but
+   unproven cause. Do not use **Replace table…** on the X4 Classic until the cause is known.
 
 After every device job, also after a refusal or an error, the app resets the reader so it
 leaves download mode.

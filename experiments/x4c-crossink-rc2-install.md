@@ -13,7 +13,7 @@ Date: 2026-12-20. Result: **installed and booting**. The owner reports no more g
 | USB ID | `303A:1001`, "USB JTAG/serial debug unit" | macOS ioreg |
 | Display controller | UC8179 | CrossInk About screen, Screen line |
 | Reader settings | Anti-aliasing on, refresh every 10 pages | Owner, during the ghosting check |
-| Firmware before | Vendor stock; version not recorded | Both OTA slots held the same build |
+| Firmware before | CrossInk `2.0.0-x4-classic` in app0, CrossPoint 2.1.0 in app1 | Oldest backup, read in the [stock round trip](x4c-stock-roundtrip.md#replace-table-run) |
 | Firmware after | `2.1.0-4eefdc6-RC`, build `x4-classic / 4eefdc6 / Clean` | CrossInk About screen |
 | Device profile | `xteink_x4_classic` | CrossInk About screen |
 | FreeInk SDK | `f588436` | CrossInk About screen |
@@ -59,11 +59,11 @@ Done with the [desktop app](../docs/desktop-app.md) on macOS (runner acx-mac), o
 
 ## First attempt failed safely
 
-Commit `e191904`'s install hung after the write. espflash's `write_bins_to_flash` always resets the chip when it ends, and the app then waited for an MD5 reply from a loader that was gone. The image reached app1, but otadata was never written, so the reader kept booting stock from app0. Commits `9d6b049` and `973ab3d` fixed this. A full-flash backup taken after that attempt exists, but it is not a stock image.
+Commit `e191904`'s install hung after the write. espflash's `write_bins_to_flash` always resets the chip when it ends, and the app then waited for an MD5 reply from a loader that was gone. The image reached app1, but otadata was never written, so the reader kept booting CrossInk 2.0.0 from app0. Commits `9d6b049` and `973ab3d` fixed this. A full-flash backup taken after that attempt exists, but it is not a stock image.
 
 ## Recovery
 
-- **Stock image: backup `x4-<MAC>-1797749166`**, 16,777,216 bytes, SHA-256 `bb6fb39d…145c`. Restore it with the desktop app's **Restore from backup…** on this same reader only.
-- A second backup, `x4-<MAC>-1797750382`, holds stock in app0 and RC-2 in app1.
+- **Oldest backup: `x4-<MAC>-1797749166`**, 16,777,216 bytes, SHA-256 `bb6fb39d…145c`. It is not a stock image: it boots CrossInk `2.0.0-x4-classic` from app0, and app1 holds CrossPoint 2.1.0. Restore it with the desktop app's **Restore from backup…** on this same reader only. No backup of this reader holds stock firmware; see the [stock round trip](x4c-stock-roundtrip.md#replace-table-run).
+- A second backup, `x4-<MAC>-1797750382`, holds CrossInk 2.0.0 in app0 and RC-2 in app1.
 - Both are on the owner's Mac under `~/Library/Application Support/xteink-desktop/backups/`. Do not publish them: they contain Wi-Fi credentials and settings.
-- **Quicker rollback, untested:** stock still sits in app0. Switching otadata back to app0 would restore it without a full write. The app does not offer this yet.
+- **Quicker rollback, untested:** CrossInk 2.0.0 still sits in app0. Switching otadata back to app0 would start it without a full write. The app does not offer this yet.
