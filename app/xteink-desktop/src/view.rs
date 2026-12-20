@@ -68,7 +68,11 @@ fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
         Sd::SleepImage => "Then set Settings > Display > Sleep Screen > Wallpaper to Custom.",
     };
     let names: Vec<&str> = plan.files.iter().map(|(name, _)| name.as_str()).collect();
-    let replaces = plan.replaces.as_ref().map_or(String::new(), |old| format!("\n\nThis replaces {old}."));
+    let replaces = match (&plan.replaces, plan.kind) {
+        (None, _) => String::new(),
+        (Some(old), Sd::SleepImage) => format!("\n\nThis replaces {old}."),
+        (Some(old), _) => format!("\n\nThis replaces {old}. Its files that the new set does not have are deleted."),
+    };
     let body = format!(
         "This copies the {what} {} ({} files, {}) to {}/{} on the card.\n\n{}{replaces}\n\nEach file is read back and checked. {after}",
         plan.name, names.len(), mib(plan.bytes()), card, plan.dest.display(), names.join(", ")

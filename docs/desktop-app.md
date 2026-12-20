@@ -93,7 +93,9 @@ what it will copy and waits for **Copy to card**.
    - **Add font…**: choose one family folder. It holds `.cpfont` packs, or static `.ttf`/`.otf`
      files on the X4 Classic and X4 Pro only. Do not mix the two kinds. The family goes to
      `/.fonts/<Family>/`. Pick it in **Settings > Reader > Font Options > Font Family**.
-     `.ttf`/`.otf` needs the model chosen in the Device card first.
+     `.ttf`/`.otf` needs the model chosen in the Device card first. Variable fonts (one file
+     with many weights, such as Google Fonts' `Bitter[wght].ttf`) are refused, because the
+     reader loads only static files.
    - **Add dictionary…**: choose a StarDict folder with an uncompressed `.idx` and a matching
      `.dict` or `.dict.dz` (plus `.ifo` and `.syn` if present). A doubly nested folder from a zip is
      flattened. It goes to `/.dictionaries/<Name>/`, or to `/dictionaries/` when only that folder
@@ -103,6 +105,9 @@ what it will copy and waits for **Copy to card**.
      BMP that fits inside white borders, and saves it in `/.sleep/` (or `/sleep/` when only that
      exists). Set **Settings > Display > Sleep Screen > Wallpaper** to **Custom**.
 3. Each file is written under a `.part` name, renamed, then read back and compared by SHA-256.
+   When a font family or dictionary replaces one with the same name, the old files that the new
+   set does not have are then deleted, so an old `.cpfont` cannot sit beside new `.ttf` files.
+   Other sleep images stay.
 4. Eject the drive on the Mac before you unplug the cable, then restart the reader so it finds
    the new files.
 

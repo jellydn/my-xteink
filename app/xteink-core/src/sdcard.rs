@@ -87,6 +87,14 @@ fn files_in(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+/// A TrueType/OpenType file with an `fvar` table holds many weights in one file, which CrossInk
+/// does not load. Google Fonts ships many families, Bitter among them, only this way.
+fn is_variable_font(path: &Path) -> bool {
+    let Ok(font) = std::fs::read(path) else { return false };
+    let tables = font.get(4..6).map_or(0, |n| u16::from_be_bytes([n[0], n[1]]) as usize);
+    (0..tables).any(|i| font.get(12 + 16 * i..16 + 16 * i) == Some(b"fvar"))
+}
+
 fn ext(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
@@ -116,6 +124,12 @@ pub fn plan_font(root: &Path, family: &Path, model: Option<Model>) -> Result<Ins
         None => {
             return Err(Error::Refused("Only the X4 Classic and X4 Pro load .ttf/.otf. Read chip info and choose your model first.".into()));
         }
+    }
+    if let Some(variable) = fonts.iter().find(|p| ext(p) != "cpfont" && is_variable_font(p)) {
+        return Err(Error::Refused(format!(
+            "{} is a variable font; the reader needs static .ttf/.otf files, one per style.",
+            folder_name(variable)?
+        )));
     }
     // Both folders are read and merged; `.fonts` wins on a name clash.
     let replaces = [".fonts", "fonts"]
@@ -233,6 +247,10 @@ fn encode_bmp(img: &image::GrayImage) -> Vec<u8> {
 
 /// Copies every file into place and reads it back. Each file is written to a `.part` name
 /// first, so an unplugged cable never leaves a half-written file under the real name.
+///
+/// A font family or dictionary owns its folder, so after every new file verifies, files left
+/// from the version it replaces are removed: an old `.cpfont` beside new `.ttf` files would make
+/// a mixed family the reader refuses. The shared sleep folder is never cleaned.
 pub fn apply(root: &Path, install: &Install) -> Result<()> {
     check_card(root)?;
     let dir = root.join(&install.dest);
@@ -249,12 +267,31 @@ pub fn apply(root: &Path, install: &Install) -> Result<()> {
             return Err(Error::Refused(format!("{name} did not read back the same from the card.")));
         }
     }
+    if install.kind != Kind::SleepImage {
+        for old in files_in(&dir)? {
+            if !install.files.iter().any(|(name, _)| old.file_name().is_some_and(|n| n == name.as_str())) {
+                std::fs::remove_file(old)?;
+            }
+        }
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An sfnt header with these table tags and no table data, enough for the `fvar` check.
+    fn sfnt(tags: &[&[u8; 4]]) -> Vec<u8> {
+        let mut font = vec![0, 1, 0, 0];
+        font.extend((tags.len() as u16).to_be_bytes());
+        font.extend([0u8; 6]);
+        for tag in tags {
+            font.extend(*tag);
+            font.extend([0u8; 12]);
+        }
+        font
+    }
 
     fn touch(path: &Path, bytes: &[u8]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -274,6 +311,11 @@ mod tests {
         assert_eq!(plan.files.len(), 1, "only font files are copied");
         assert!(plan_font(card.path(), &ttf, Some(Model::X4)).is_err(), "the X4 cannot load .ttf");
         assert!(plan_font(card.path(), &ttf, None).is_err(), "an unknown model never gets .ttf");
+
+        // Google Fonts' Bitter[wght].ttf: an sfnt whose second table is `fvar`.
+        let variable = src.path().join("BitterVF");
+        touch(&variable.join("Bitter[wght].ttf"), &sfnt(&[b"cmap", b"fvar", b"glyf"]));
+        assert!(matches!(plan_font(card.path(), &variable, Some(Model::X4Classic)), Err(Error::Refused(why)) if why.contains("variable")));
 
         touch(&ttf.join("Bitter_12.cpfont"), b"pack");
         assert!(plan_font(card.path(), &ttf, Some(Model::X4Classic)).is_err(), "mixed kinds are refused");
@@ -368,5 +410,21 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("Lexend_12.cpfont")).unwrap(), b"twelve");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no .part file is left");
         assert!(check_card(Path::new("/")).is_err());
+
+        // Replacing the .cpfont family with static .ttf files must not leave a mixed family.
+        let ttf = src.path().join("ttf/Lexend");
+        touch(&ttf.join("Lexend-Regular.ttf"), &sfnt(&[b"cmap", b"glyf"]));
+        let plan = plan_font(card.path(), &ttf, Some(Model::X4Classic)).unwrap();
+        assert!(plan.replaces.is_some());
+        apply(card.path(), &plan).unwrap();
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["Lexend-Regular.ttf"]);
+
+        // The shared sleep folder keeps the other images.
+        touch(&card.path().join(".sleep/other.bmp"), b"bmp");
+        let png = src.path().join("new.png");
+        image::GrayImage::new(4, 4).save(&png).unwrap();
+        apply(card.path(), &plan_sleep_image(card.path(), &png).unwrap()).unwrap();
+        assert!(card.path().join(".sleep/other.bmp").is_file());
     }
 }
