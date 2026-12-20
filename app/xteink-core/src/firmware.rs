@@ -242,8 +242,15 @@ pub fn install(
     let otadata = device.read_region(layout.otadata, 2 * OTA_SECTOR_LEN)?;
     let plan = plan(&table, &otadata, device.info.flash_size, firmware.image.len())?;
 
-    device.write_region(plan.app_offset, &firmware.image, progress)?;
-    device.write_region(plan.sector_offset, &plan.sector, &mut |_| {})?;
+    let mac = device.info.mac.clone();
+    // One write call, app image first: if it stops early, the old boot entry is untouched.
+    device.write_regions(&[(plan.app_offset, &firmware.image), (plan.sector_offset, &plan.sector)], progress)?;
+
+    // The write reset the chip into its firmware, so read the boot entries in a new session.
+    let mut device = Device::connect(port)?;
+    if !device.info.mac.eq_ignore_ascii_case(&mac) {
+        return Err(Error::Refused("A different device answered after the write.".into()));
+    }
     let written = device.read_region(plan.otadata_offset, 2 * OTA_SECTOR_LEN)?;
     if booted_slot(&written) != plan.slot {
         return Err(Error::Refused(format!(

@@ -66,9 +66,11 @@ The app installs the way CrossInk's Inky web flasher does:
 2. It connects, requires the verified backup again, and refuses a chip mismatch.
 3. It reads the partition table at `0x8000` and the two `otadata` sectors, and refuses a table
    without `otadata`, `ota_0` and `ota_1` or with partitions outside the flash.
-4. It writes the image into the OTA slot that is **not** running, and checks the device MD5.
-5. It writes a new boot entry into the `otadata` sector that does not hold the active entry,
-   reads `otadata` back, and checks that the bootloader now selects the new slot.
+4. In one write, it writes the image into the OTA slot that is **not** running, then a new boot
+   entry into the `otadata` sector that does not hold the active entry. espflash checks each
+   region against a device-side MD5, then resets the reader.
+5. It connects again, checks that the same device answers, reads `otadata` back, and checks
+   that the bootloader now selects the new slot.
 
 The bootloader, partition table, NVS settings and the other app slot are not touched. If the
 write stops early, the old boot entry still points at the old firmware. To go back fully,
@@ -152,3 +154,6 @@ Scenes: `detected`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`
 - A full 16 MB read takes minutes. One community flasher reports about 25 minutes in a browser.
   Keep the cable connected.
 - Secure download mode hides the MAC and blocks flash reads. The app reports this and stops.
+- espflash always resets the reader after a write, so the app sends nothing more to that session.
+  A command sent after the reset waits forever: espflash's reply read restarts its timeout on
+  every byte, and the rebooted firmware keeps sending log output.

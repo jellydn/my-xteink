@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use espflash::connection::{Connection, ResetAfterOperation, ResetBeforeOperation};
 use espflash::flasher::Flasher;
+use espflash::image_format::Segment;
 use espflash::target::{Chip, ProgressCallbacks};
 use md5::{Digest, Md5};
 use serialport::FlowControl;
@@ -170,8 +171,8 @@ impl Device {
         result.map(|()| data)
     }
 
-    /// Erases and writes `image` from address 0, then checks the device-side MD5 of the result.
-    pub fn write_flash(&mut self, image: &[u8], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    /// Erases and writes `image` from address 0. Ends the session, as [`Device::write_regions`].
+    pub fn write_flash(self, image: &[u8], progress: &mut dyn FnMut(Progress)) -> Result<()> {
         if image.len() as u64 != u64::from(self.info.flash_size) {
             return Err(Error::Refused(format!(
                 "The image is {} bytes but the device flash is {} bytes.",
@@ -179,15 +180,27 @@ impl Device {
                 self.info.flash_size
             )));
         }
-        self.write_region(0, image, progress)
+        self.write_regions(&[(0, image)], progress)
     }
 
-    /// Erases and writes `data` at `offset`, then checks the device-side MD5 of that range.
-    pub fn write_region(&mut self, offset: u32, data: &[u8], progress: &mut dyn FnMut(Progress)) -> Result<()> {
-        let mut reporter = WriteProgress { progress, total: data.len() as u64, blocks: 1 };
-        self.flasher.write_bin_to_flash(offset, data, &mut reporter)?;
-        progress(Progress { step: Step::Verifying, done: 0, total: data.len() as u64 });
-        self.check_flash_md5(offset, data)
+    /// Erases and writes each `(offset, data)` in order. espflash checks every region against a
+    /// device-side MD5 and fails on a mismatch, then always resets the chip into its firmware.
+    /// That reset ends the loader session, so this takes `self`: any command sent after it would
+    /// wait forever for a loader that is gone.
+    pub fn write_regions(mut self, regions: &[(u32, &[u8])], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+        let segments: Vec<Segment> = regions
+            .iter()
+            .map(|&(addr, data)| {
+                let mut data = data.to_vec();
+                // The loader writes whole words.
+                data.resize(data.len().next_multiple_of(4), 0xFF);
+                Segment { addr, data: data.into() }
+            })
+            .collect();
+        let lens: Vec<u64> = segments.iter().map(|s| s.data.len() as u64).collect();
+        let mut reporter = WriteProgress { progress, total: lens.iter().sum(), lens, next: 0, base: 0, current: 0, blocks: 1 };
+        self.flasher.write_bins_to_flash(&segments, &mut reporter)?;
+        Ok(())
     }
 
     fn check_flash_md5(&mut self, offset: u32, expected: &[u8]) -> Result<()> {
@@ -209,30 +222,45 @@ impl Device {
     }
 }
 
-/// Maps espflash's write callbacks to [`Progress`].
+/// Maps espflash's per-segment write callbacks to one [`Progress`] over all segments.
 struct WriteProgress<'a> {
     progress: &'a mut dyn FnMut(Progress),
     total: u64,
+    /// Segment lengths in write order; espflash calls `init` once per segment.
+    lens: Vec<u64>,
+    next: usize,
+    /// Bytes in the segments before the current one, and the current one's length.
+    base: u64,
+    current: u64,
     /// espflash counts blocks of its compressed stream, not image bytes.
     blocks: u64,
 }
 
+impl WriteProgress<'_> {
+    fn report(&mut self, step: Step, done: u64) {
+        (self.progress)(Progress { step, done, total: self.total });
+    }
+}
+
 impl ProgressCallbacks for WriteProgress<'_> {
     fn init(&mut self, _addr: u32, blocks: usize) {
+        self.base += self.current;
+        self.current = self.lens.get(self.next).copied().unwrap_or(0);
+        self.next += 1;
         self.blocks = (blocks as u64).max(1);
-        (self.progress)(Progress { step: Step::Writing, done: 0, total: self.total });
+        self.report(Step::Writing, self.base);
     }
 
     fn update(&mut self, block: usize) {
-        let done = self.total * block as u64 / self.blocks;
-        (self.progress)(Progress { step: Step::Writing, done, total: self.total });
+        let done = self.base + self.current * block as u64 / self.blocks;
+        self.report(Step::Writing, done);
     }
 
     fn verifying(&mut self) {
-        (self.progress)(Progress { step: Step::Verifying, done: 0, total: self.total });
+        self.report(Step::Verifying, self.base + self.current);
     }
 
     fn finish(&mut self, _skipped: bool) {
-        (self.progress)(Progress { step: Step::Writing, done: self.total, total: self.total });
+        self.report(Step::Writing, self.base + self.current);
     }
 }
