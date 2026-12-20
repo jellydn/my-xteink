@@ -5,6 +5,14 @@ shows ghosting/artifacts where CrossPoint does not. This is a known area of
 work upstream, not a unique symptom, and the two firmwares ship different
 display-driver revisions.
 
+## Result on this unit
+
+Owner's observation (2026-12-20): **no more ghosting on CrossInk v2.1.0-RC-2.** This
+matches the X4 Classic comment on #950. The install is recorded in
+[x4c-crossink-rc2-install](../experiments/x4c-crossink-rc2-install.md). The display controller
+and the anti-aliasing and refresh settings in use are not recorded yet. Note them from
+**Settings → System → About** and Reader settings before you compare with CrossPoint.
+
 ## Open issues
 
 - [uxjulia/CrossInk#950 — Font-aliasing leaves a lot of artifacts](https://github.com/uxjulia/CrossInk/issues/950) (open). Reports cover X4 Pro and **X4 Classic** with the UC8179 controller. Artifacts build up after a few pages and clear after a refresh or toggling anti-aliasing; disabling anti-aliasing reduces or removes them. An X4 Classic comment on 2026-12-17 says it appears fixed in **v2.1.0 RC** with anti-aliasing enabled.

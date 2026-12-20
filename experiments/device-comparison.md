@@ -27,6 +27,9 @@ CrossInk. These are subjective first impressions, not measurements.
 
 Two qualitative findings are already recorded for the PW4, both about porting rather than speed. CrossPoint booted and ran under Inkwell while v0.3.2 still froze from the stock UI; build 1df1b8d (2026-12-17) fixed that freeze too, and a 2026-12-18 run also quit back to the stock UI ([crosspoint-kindle#10](https://github.com/chamnit/crosspoint-kindle/issues/10)). Same reader family as the X4C, so it is worth knowing before flashing.
 
+CrossInk v2.1.0-RC-2 is installed on the X4C as of 2026-12-20, and the owner reports no
+ghosting on it. See [the install record](x4c-crossink-rc2-install.md).
+
 See also [X4C stock vs CrossPoint vs CrossInk](../docs/x4c-reader-comparison.md) for feature-level differences.
 
 Use the [performance protocol](reading-performance.md) and the [first reading experiment](coding-career-handbook.md). Match text, font size and refresh mode where possible; note device screen sizes, page counts and format conversions. Do not equate different refresh quality or battery capacities. Compare practical reading experience as well as timings. If a metric is unavailable, mark N/A rather than estimating.
