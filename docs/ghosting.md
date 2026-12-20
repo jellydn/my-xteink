@@ -18,10 +18,19 @@ may be a driver/waveform difference on this particular unit.
 
 ## What to check before reporting
 
-1. **Firmware version**: Settings → System → About. If it is 2.0.0, try the
-   2.1.0 RC that several reporters used — #950 and #1014 both improved there.
-2. **Display controller**: same About screen (UC8179 or UC8279). Upstream asks
-   for this in every artifact report.
+1. **Firmware version and display controller**: Settings → System → About shows
+   read-only device model, firmware version, screen, storage and memory (per
+   CrossInk's [troubleshooting guide](https://crossink.dev/troubleshooting.html)).
+   If the version is 2.0.0, try the 2.1.0 RC that several reporters used — #950
+   and #1014 both improved there. Upstream asks for the controller (UC8179 or
+   UC8279) in every artifact report.
+2. **Support export, not the whole settings folder**: on the same About screen,
+   choose **Export** to write `/crossink-support.json` at the SD root. It
+   includes device and global settings but leaves out Wi-Fi names, passwords,
+   server names, usernames, book paths, titles and clippings. Check the file
+   before sharing. **Never attach the whole `/.crosspoint` folder**: it holds
+   saved Wi-Fi, OPDS and KOReader credentials that are only lightly scrambled,
+   plus reading history and clippings.
 3. **Anti-aliasing**: in Reader settings, toggle it off for one session. If the
    artifacts stop, link the report to #950 rather than opening a duplicate.
 4. **Refresh Frequency**: set to 1 temporarily. If that clears it, the waveform
