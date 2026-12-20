@@ -9,6 +9,8 @@ pub enum Error {
     Io(std::io::Error),
     /// A manifest file is not valid JSON for this format.
     Manifest(serde_json::Error),
+    /// A download from Inky's catalog failed.
+    Network(String),
     /// A safety check refused the operation. The text says which check and why.
     Refused(String),
 }
@@ -19,7 +21,7 @@ impl fmt::Display for Error {
             Error::Device(e) => write!(f, "device: {e}"),
             Error::Io(e) => write!(f, "file: {e}"),
             Error::Manifest(e) => write!(f, "manifest: {e}"),
-            Error::Refused(why) => f.write_str(why),
+            Error::Network(why) | Error::Refused(why) => f.write_str(why),
         }
     }
 }

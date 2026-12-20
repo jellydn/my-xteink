@@ -105,6 +105,19 @@ what it will copy and waits for **Copy to card**.
    - **Add sleep image…**: choose a PNG or JPEG. The app converts it to a 480×800 8-bit grayscale
      BMP that fits inside white borders, and saves it in `/.sleep/` (or `/sleep/` when only that
      exists). Set **Settings > Display > Sleep Screen > Wallpaper** to **Custom**.
+     480×800 is the portrait size of the 4.2" 800×480 panel that the X4, X4 Classic and X4 Pro
+     share (CrossInk `platformio.ini` and user guide). The X3 (528×792) is not supported.
+   - **Download from Inky…**: pick a package from the catalog that
+     [Inky](https://inky.crossink.dev) shows on its Downloads page. There are three tabs: reader
+     fonts (`.cpfont` packs, every model), dictionary fonts (`.cpfont` packs with IPA symbols)
+     and prepared dictionaries. A dictionary font has the same family name as the reader font
+     it extends, so installing one replaces the other; the IPA version also works for reading. The app downloads the zip to a temporary folder and unpacks it.
+     Each file must match the CRC-32 that the zip stores for it, so a cut or damaged download
+     is refused. Then it plans the copy like **Add font…** or **Add
+     dictionary…**, and the same confirmation sheet opens. Nothing goes to the card before
+     **Copy to card**. The files come from
+     [uxjulia/crossink-assets](https://github.com/uxjulia/crossink-assets). That repository
+     has no license file. The catalog has no checksums, and its sizes can be stale.
 3. Each file is written under a `.part` name, renamed, then read back and compared by SHA-256.
    When a font family or dictionary replaces one with the same name, the old files that the new
    set does not have are then deleted, so an old `.cpfont` cannot sit beside new `.ttf` files.

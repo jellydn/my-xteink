@@ -18,6 +18,9 @@ sha2 = "0.10"
 # Sleep images: decode PNG/JPEG, scale to the panel. BMP output is written by hand.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 md-5 = "0.10"
+# Inky's catalog: HTTPS downloads and zip extraction. Inflate only; nothing is compressed here.
+ureq = "3"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 tempfile = "3"

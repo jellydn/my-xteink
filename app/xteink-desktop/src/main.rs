@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use rune::{App, AppSpec, FileDialogOptions, Tx, Waker};
 use xteink_core::backup::{self, Backup};
+use xteink_core::catalog::{self, Collection, Package};
 use xteink_core::device::{Device, DeviceInfo, Model, Progress};
 use xteink_core::firmware::{self, Firmware};
 use xteink_core::ports::{self, Port};
@@ -37,10 +38,18 @@ pub struct State {
     card: Option<PathBuf>,
     /// A font, dictionary or sleep image copy that waits for the user to confirm it.
     sd_install: Option<Install>,
+    /// The open Inky catalog sheet.
+    catalog: Option<Catalog>,
     notice: Option<Notice>,
     events: Receiver<Event>,
     sender: Sender<Event>,
     waker: Option<Waker>,
+}
+
+pub struct Catalog {
+    collection: Collection,
+    /// `None` while the list loads.
+    packages: Option<Result<Vec<Package>, String>>,
 }
 
 struct Busy {
@@ -62,6 +71,9 @@ enum Event {
     /// The OTA slot that now holds the new firmware.
     Installed(Result<u32, String>),
     Copied(Result<String, String>),
+    Listed(Collection, Result<Vec<Package>, String>),
+    /// The folder a catalog package was unpacked into.
+    Downloaded(Collection, Result<PathBuf, String>),
 }
 
 impl State {
@@ -79,6 +91,7 @@ impl State {
             install: None,
             card: None,
             sd_install: None,
+            catalog: None,
             notice: None,
             events,
             sender,
@@ -185,6 +198,25 @@ impl State {
         }
     }
 
+    fn open_catalog(&mut self, collection: Collection) {
+        self.catalog = Some(Catalog { collection, packages: None });
+        self.spawn_job("Reading Inky's catalog", move |_| {
+            Event::Listed(collection, catalog::list(collection).map_err(|e| e.to_string()))
+        });
+    }
+
+    /// Downloads into a temporary folder only. The copy to the card waits for the same
+    /// confirmation sheet as a folder the user chose.
+    fn download(&mut self, index: usize) {
+        let Some(Catalog { collection, packages: Some(Ok(packages)) }) = &self.catalog else { return };
+        let (collection, package) = (*collection, packages[index].clone());
+        self.catalog = None;
+        let cache = std::env::temp_dir().join("xteink-catalog");
+        self.spawn_job("Downloading from Inky", move |_| {
+            Event::Downloaded(collection, catalog::download(collection, &package, &cache).map_err(|e| e.to_string()))
+        });
+    }
+
     /// Called only from the SD-card confirmation sheet's button.
     fn sd_install_confirmed(&mut self) {
         let (Some(plan), Some(card)) = (self.sd_install.take(), self.card.clone()) else { return };
@@ -285,6 +317,22 @@ impl State {
                     "Firmware written to app slot {slot} and verified. The reader restarts into it. To go back, restore your backup."
                 )));
             }
+            Event::Listed(collection, packages) => {
+                if let Some(open) = self.catalog.as_mut().filter(|c| c.collection == collection) {
+                    open.packages = Some(packages);
+                }
+            }
+            Event::Downloaded(collection, Ok(folder)) => {
+                let Some(card) = self.card.clone() else { return };
+                let planned = match collection.kind() {
+                    Kind::Dictionary => sdcard::plan_dictionary(&card, &folder),
+                    _ => sdcard::plan_font(&card, &folder, self.model),
+                };
+                match planned {
+                    Ok(plan) => self.sd_install = Some(plan),
+                    Err(e) => self.notice = Some(Notice::Error(e.to_string())),
+                }
+            }
             Event::Copied(Ok(line)) => {
                 self.notice = Some(Notice::Ok(format!("{line} Eject the drive, then restart the reader so it finds the new files.")));
             }
@@ -292,7 +340,8 @@ impl State {
             | Event::BackedUp(Err(e))
             | Event::Restored(Err(e))
             | Event::Installed(Err(e))
-            | Event::Copied(Err(e)) => {
+            | Event::Copied(Err(e))
+            | Event::Downloaded(_, Err(e)) => {
                 self.notice = Some(Notice::Error(e));
             }
         }

@@ -2,7 +2,8 @@
 //! that every write goes through.
 
 use rune::tok::{self, Theme, radius, space, type_};
-use rune::{Color, Cx, El, col, el, row, text};
+use rune::{Color, Cx, El, ScrollSpec, col, el, row, text};
+use xteink_core::catalog::Collection;
 use xteink_core::backup::Backup;
 use xteink_core::device::{DeviceInfo, Model, Step};
 use xteink_core::firmware::Firmware;
@@ -35,6 +36,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(status(s, p))
         .children(s.confirm.as_ref().map(|chosen| confirm_sheet(s, chosen, p)))
         .children(s.install.as_ref().map(|chosen| install_sheet(s, chosen, p)))
+        .children(s.catalog.as_ref().map(|open| catalog_sheet(s, open, p)))
         .children(s.sd_install.as_ref().map(|plan| sd_sheet(s, plan, p)))
 }
 
@@ -51,7 +53,56 @@ fn sd_card(s: &State, p: Paint) -> El {
         .child(button(p, "add-font", "Add font…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::Font, tx)))
         .child(button(p, "add-dictionary", "Add dictionary…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::Dictionary, tx)))
         .child(button(p, "add-sleep", "Add sleep image…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::SleepImage, tx)));
-    card(p, "sd", "SD card: fonts, dictionaries, sleep images").child(line).child(actions)
+    let inky = row().key("sd-inky").gap(space::S2).center_y()
+        .child(button(p, "inky-catalog", "Download from Inky…", Kind::Plain, ready, |s: &mut State, _| s.open_catalog(Collection::ReaderFonts)))
+        .child(text("Fonts and dictionaries from CrossInk's Inky site").font(type_::LABEL).color(p.t.text_secondary));
+    card(p, "sd", "SD card: fonts, dictionaries, sleep images").child(line).child(actions).child(inky)
+}
+
+/// Inky's packages in three tabs. A click downloads to a temporary folder; the copy sheet
+/// that follows is the only way onto the card.
+fn catalog_sheet(s: &State, open: &crate::Catalog, p: Paint) -> El {
+    let tabs = Collection::ALL.map(|c| {
+        let on = open.collection == c;
+        el().key(format!("tab-{}", c.name())).role("tab").label(c.name()).checked(on).focusable(s.busy.is_none())
+            .h(28.0).px(space::S3).center().radius(radius::MD)
+            .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
+            .on_press(move |s: &mut State| if s.busy.is_none() { s.open_catalog(c) })
+            .child(text(c.name()).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
+    });
+    let rows: Vec<El> = match &open.packages {
+        None => vec![text("Loading…").key("catalog-loading").font(type_::BODY).color(p.t.text_secondary)],
+        Some(Err(why)) => vec![text(why.clone()).key("catalog-error").w_full().wrap().font(type_::BODY).color(p.danger)],
+        Some(Ok(packages)) => packages.iter().enumerate().map(|(i, pkg)| {
+            col().key(format!("pkg-{i}")).role("button").label(pkg.name().to_string()).focusable(true)
+                .w_full().padding(space::S2).gap(space::S1).radius(radius::MD).fill(p.t.control_track).hover(p.t.hover).press(p.t.press)
+                .on_press(move |s: &mut State| s.download(i))
+                .child(row().w_full().gap(space::S3)
+                    .child(text(pkg.name().to_string()).font(type_::BODY).color(p.t.text))
+                    .child(el().grow(1.0))
+                    .child(text(mib(pkg.size)).font(type_::LABEL).color(p.t.text_secondary)))
+                .children(pkg.description.clone().map(|d| text(d).w_full().wrap().font(type_::LABEL).color(p.t.text_secondary)))
+        }).collect(),
+    };
+    let note = match open.collection {
+        Collection::ReaderFonts => ".cpfont packs, sizes 8 to 20. They work on every model.",
+        Collection::DictionaryFonts => "Reader fonts plus IPA symbols, for pronunciations. They share the reader fonts' names, so one replaces the other. Choose it as Dictionary Font in the reader's settings.",
+        Collection::Dictionaries => "Prepared StarDict dictionaries, ready for word lookup.",
+    };
+    let cancel = |s: &mut State| s.catalog = None;
+    el().key("backdrop").absolute(0.0, 0.0).w_full().h_full().center().fill(Color::BLACK.alpha(0.4))
+        .child(col().key("catalog").role("dialog").label("Inky catalog").modal(true, cancel)
+            .w(480.0).padding(space::S6).gap(space::S3).fill(p.t.card).radius(radius::LG).border(1.0, p.t.card_border)
+            .child(text("Download from Inky").font(type_::TITLE).color(p.t.text))
+            .child(row().role("tablist").label("Collection").gap(space::S2).children(tabs))
+            .child(text(note).w_full().wrap().font(type_::BODY).color(p.t.text_secondary))
+            .child(col().key("packages").w_full().h(380.0).gap(space::S2).scroll(ScrollSpec::default()).children(rows))
+            .child(text("Choose a package. It downloads to a temporary folder; the copy to the card asks first.")
+                .w_full().wrap().font(type_::LABEL).color(p.t.text_secondary))
+            .child(row().w_full().justify_end()
+                .child(el().key("catalog-close").role("button").label("Close").focusable(true).h(30.0).px(space::S3).center()
+                    .radius(radius::MD).fill(p.t.control_track).hover(p.t.hover).press(p.t.press).on_press(cancel)
+                    .child(text("Close").font(type_::LABEL).color(p.t.text).a11y_hidden()))))
 }
 
 fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
@@ -74,8 +125,8 @@ fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
         (Some(old), _) => format!("\n\nThis replaces {old}. Its files that the new set does not have are deleted."),
     };
     let body = format!(
-        "This copies the {what} {} ({} files, {}) to {}/{} on the card.\n\n{}{replaces}\n\nEach file is read back and checked. {after}",
-        plan.name, names.len(), mib(plan.bytes()), card, plan.dest.display(), names.join(", ")
+        "This copies the {what} {} ({}, {}) to {}/{} on the card.\n\n{}{replaces}\n\nEach file is read back and checked. {after}",
+        plan.name, if names.len() == 1 { "1 file".to_string() } else { format!("{} files", names.len()) }, mib(plan.bytes()), card, plan.dest.display(), names.join(", ")
     );
     let copy = button(p, "confirm-copy", "Copy to card", Kind::Primary, true, |s: &mut State, _| s.sd_install_confirmed());
     sheet(p, "Copy to the reader's SD card?", body, None, copy, |s| s.sd_install = None)
@@ -336,6 +387,19 @@ pub const SCENES: &[Scene] = &[
     ("sd-card", |s| {
         demo_device(s);
         s.card = Some("/Volumes/X4C".into());
+    }),
+    ("inky-catalog", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        let body = br#"{"dictionaries":[
+            {"filename":"Cambridge.zip","size":16684207,"description":"Learner-focused definitions with extensive examples and common-mistake help. Best for improving reading and writing."},
+            {"filename":"Oxford English.zip","size":11602309,"description":"Contains broad general-English references. Best for wide-ranging everyday reading."},
+            {"filename":"Reader-Dict.zip","size":41474619,"description":"A Wiktionary-based dictionary built for e-readers that offers broad coverage."},
+            {"filename":"WordWeb.zip","size":19453827,"description":"A dictionary and thesaurus combined."}]}"#;
+        s.catalog = Some(crate::Catalog {
+            collection: Collection::Dictionaries,
+            packages: Some(xteink_core::catalog::parse(Collection::Dictionaries, body).map_err(|e| e.to_string())),
+        });
     }),
     ("confirm-dictionary", |s| {
         demo_device(s);

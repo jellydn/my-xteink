@@ -6,8 +6,10 @@
 //!   flashing on a verified backup of the same device.
 //! - [`firmware`] installs an app image into the inactive OTA slot, behind that guard.
 //! - [`sdcard`] installs fonts, dictionaries and sleep images on the reader's SD card.
+//! - [`catalog`] downloads font and dictionary packages from Inky's catalog for [`sdcard`].
 
 pub mod backup;
+pub mod catalog;
 pub mod device;
 pub mod firmware;
 pub mod ports;
