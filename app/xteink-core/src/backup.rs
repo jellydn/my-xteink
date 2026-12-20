@@ -152,22 +152,21 @@ pub fn library_dir() -> PathBuf {
 
 /// Reads the whole flash of the device on `port` into a new backup in `library`.
 pub fn backup_device(port: &Port, library: &Path, progress: &mut dyn FnMut(Progress)) -> Result<Backup> {
-    let mut device = Device::connect(port)?;
-    let image = device.read_flash(progress)?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let backup = Backup::write(library, &device.info, &image, now)?;
-    device.finish()?;
-    Ok(backup)
+    Device::session(port, |device| {
+        let image = device.read_flash(progress)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        Backup::write(library, &device.info, &image, now)
+    })
 }
 
 /// Erases the device on `port` and writes `backup` back, after checking the image and that the
 /// device is the one the backup came from. The caller must have asked the user first.
 pub fn restore_device(port: &Port, backup: &Backup, progress: &mut dyn FnMut(Progress)) -> Result<()> {
     let image = backup.load_verified_image()?;
-    let mut device = Device::connect(port)?;
-    check_restore_target(&backup.manifest, &device.info)?;
-    device.write_flash(&image, progress)?;
-    device.finish()
+    Device::session(port, |device| {
+        check_restore_target(&backup.manifest, &device.info)?;
+        device.write_flash(&image, progress)
+    })
 }
 
 fn hex(bytes: &[u8]) -> String {

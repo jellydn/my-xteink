@@ -223,6 +223,17 @@ impl Device {
     }
 
     /// Resets the chip so it boots its firmware again.
+    /// Connects, runs `work`, and resets the reader whether `work` succeeds or not, so a refusal
+    /// or an error never leaves it stuck in download mode until someone restarts it by hand.
+    pub fn session<T>(port: &Port, work: impl FnOnce(&mut Device) -> Result<T>) -> Result<T> {
+        let mut device = Device::connect(port)?;
+        let result = work(&mut device);
+        let reset = device.finish();
+        let value = result?;
+        reset?;
+        Ok(value)
+    }
+
     pub fn finish(mut self) -> Result<()> {
         let chip: Chip = self.flasher.chip();
         self.flasher.connection().reset_after(true, chip)?;

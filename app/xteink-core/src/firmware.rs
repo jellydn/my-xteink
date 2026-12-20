@@ -270,29 +270,30 @@ pub fn install(
     model: Model,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<u32> {
-    let mut device = Device::connect(port)?;
-    backup::require_verified_backup(library, &device.info.mac)?;
-    check_install(firmware, &device.info, model)?;
-    let table = device.read_region(PARTITION_TABLE_OFFSET, PARTITION_TABLE_LEN)?;
-    check_table(firmware, &table)?;
-    let layout = OtaLayout::parse(&table, device.info.flash_size)?;
-    let otadata = device.read_region(layout.otadata, 2 * OTA_SECTOR_LEN)?;
-    let plan = plan(&table, &otadata, device.info.flash_size, firmware.image.len())?;
+    // One loader session with a single reset at the end, as crosspoint-tools does.
+    Device::session(port, |device| {
+        backup::require_verified_backup(library, &device.info.mac)?;
+        check_install(firmware, &device.info, model)?;
+        let table = device.read_region(PARTITION_TABLE_OFFSET, PARTITION_TABLE_LEN)?;
+        check_table(firmware, &table)?;
+        let layout = OtaLayout::parse(&table, device.info.flash_size)?;
+        let otadata = device.read_region(layout.otadata, 2 * OTA_SECTOR_LEN)?;
+        let plan = plan(&table, &otadata, device.info.flash_size, firmware.image.len())?;
 
-    // One loader session with a single reset at the end, as crosspoint-tools does. A reset
-    // between the write and the check would boot the new image once, and a reconnect could then
-    // catch it before it marks itself valid, so the bootloader might roll it back.
-    // App image first: if the write stops early, the old boot entry is untouched.
-    device.write_regions(&[(plan.app_offset, &firmware.image), (plan.sector_offset, &plan.sector)], progress)?;
-    let written = device.read_region(plan.otadata_offset, 2 * OTA_SECTOR_LEN)?;
-    if booted_slot(&written) != plan.slot {
-        return Err(Error::Refused(format!(
-            "The boot entry did not switch to slot {} after writing. The old firmware still boots.",
-            plan.slot
-        )));
-    }
-    device.finish()?;
-    Ok(plan.slot)
+        // A reset between the write and the check would boot the new image once, and a
+        // reconnect could then catch it before it marks itself valid, so the bootloader might
+        // roll it back.
+        // App image first: if the write stops early, the old boot entry is untouched.
+        device.write_regions(&[(plan.app_offset, &firmware.image), (plan.sector_offset, &plan.sector)], progress)?;
+        let written = device.read_region(plan.otadata_offset, 2 * OTA_SECTOR_LEN)?;
+        if booted_slot(&written) != plan.slot {
+            return Err(Error::Refused(format!(
+                "The boot entry did not switch to slot {} after writing. The old firmware still boots.",
+                plan.slot
+            )));
+        }
+        Ok(plan.slot)
+    })
 }
 
 #[cfg(test)]

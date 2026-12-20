@@ -101,7 +101,11 @@ firmware…**: a verified backup of this device and a chosen model.
 3. The usual install sheet opens. It says that the image is stock firmware. After you confirm,
    the app installs the way **Install firmware…** does, but first it refuses a reader whose
    partition table is not the stock one. Stock firmware keeps its data in fixed partitions, so it
-   must not run on another layout. Restore your stock backup in that case.
+   must not run on another layout. Restore your stock backup in that case. The X4 Classic tested
+   on 2026-12-20 is such a case: its factory table has `spiffs` at `0xFD0000`, but XTEINK's
+   current image expects `littlefs` there, so the install is refused before any write (see
+   [the test](../experiments/x4c-stock-roundtrip.md)). After a refusal, the app resets the
+   reader so it leaves download mode.
 
 Stock images do not reliably name their model. Several models use the same build name, and one X4
 Pro build contains X4 Classic text. So the model comes from the request and not from the bytes.
