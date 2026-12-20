@@ -11,9 +11,12 @@ Date: 2026-12-20. Result: **installed and booting**. The owner reports no more g
 | Chip features | WiFi, BLE, Embedded Flash | espflash device info |
 | Flash | 16 MiB | Desktop app |
 | USB ID | `303A:1001`, "USB JTAG/serial debug unit" | macOS ioreg |
-| Display controller | Not checked yet (UC8179 or UC8279) | Settings → System → About |
+| Display controller | Not checked yet (UC8179 or UC8279); listed further down the About screen | Settings → System → About |
 | Firmware before | Vendor stock; version not recorded | Both OTA slots held the same build |
-| Firmware after | CrossInk v2.1.0-RC-2 (`4eefdc6`) | This install |
+| Firmware after | `2.1.0-4eefdc6-RC`, build `x4-classic / 4eefdc6 / Clean` | CrossInk About screen |
+| Device profile | `xteink_x4_classic` | CrossInk About screen |
+| FreeInk SDK | `f588436` | CrossInk About screen |
+| CPU | 2 cores, 240 MHz; chip ESP32-S3 revision 2 | CrossInk About screen |
 
 The USB name is fixed in the chip's USB-Serial/JTAG controller. It is the same on stock
 firmware, on CrossInk and in download mode, so it does not show which firmware runs.
@@ -50,6 +53,7 @@ Done with the [desktop app](../docs/desktop-app.md) on macOS (runner acx-mac), o
 
 - A read-only otadata read-back after the boot showed sector 0 seq 5 VALID and sector 1 seq 6 VALID. The reader boots app1, and RC-2 marked itself valid, so the bootloader does not roll it back.
 - The owner's photo shows the CrossInk home screen: recent books, then Browse Files, Library, Plugins, Reading Stats, Clippings, File Transfer and Settings.
+- **Settings → System → About** shows firmware `2.1.0-4eefdc6-RC` with device profile `xteink_x4_classic`. That matches the release file's commit and the model chosen in the app.
 - **Ghosting:** the owner reports that the artifacts seen on the earlier CrossInk build are gone on RC-2. See [ghosting](../docs/ghosting.md). This is an owner observation, not a measurement.
 
 ## First attempt failed safely
