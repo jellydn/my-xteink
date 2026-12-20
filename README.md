@@ -24,7 +24,7 @@ Inspired by [Learn in Public](https://learninpublic.org/) and [my-ai-tools](http
 | Experiments | [Battery](experiments/battery-life.md) · [Performance](experiments/reading-performance.md) · [Device comparison](experiments/device-comparison.md) |
 | Resources | [Firmware](resources/firmware.md) · [Community](resources/community.md) · [Kindle firmware](resources/kindle-firmware.md) |
 | Journal | [Getting started — 2026-12-13](journal/2026-12-13-getting-started.md) |
-| Automation | [Scripts](scripts/README.md) |
+| Automation | [Scripts](scripts/README.md) · [Desktop app: detect, back up, restore](docs/desktop-app.md) |
 
 ## Roadmap
 

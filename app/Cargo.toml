@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = ["xteink-core", "xteink-desktop"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+xteink-core = { path = "xteink-core" }
+# Rune is pre-release: pin a `dev` revision, which upstream never rewrites.
+rune = { git = "https://github.com/anomalyco/rune", rev = "e7e51b9d108f8ad0b92e2a5c6b5ca35c6628dd95", features = ["native-file-dialog"] }
