@@ -129,7 +129,12 @@ firmware…**: a verified backup of this device and a chosen model.
      app checks the newest verified backup as for **Replace table…**, and after it writes, it
      compares the whole flash with a device MD5. If the write stops, the reader may not start;
      the chip's download mode is in ROM, so it usually still connects, and **Restore from
-     backup…** puts the old flash back. Not tested on a reader yet.
+     backup…** puts the old flash back. Tested on the X4 Classic on 2026-12-20 (see
+     [the run](../experiments/x4c-stock-fullflash.md)): Licorice 20261124 booted after one
+     restart by hand, and its own update then installed Licorice 20261218 over Wi-Fi. **While
+     stock firmware runs, the reader shows no USB serial port**, so the app cannot back it up or
+     install anything until the reader is started in ROM download mode. How to enter that mode on
+     the X4 Classic is not known yet.
    - **Cancel**.
 
    The X4 Classic tested on 2026-12-20 has this mismatch: its factory table has `spiffs` at
