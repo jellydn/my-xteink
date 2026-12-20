@@ -92,11 +92,11 @@ fn catalog_sheet(s: &State, open: &crate::Catalog, p: Paint) -> El {
     let cancel = |s: &mut State| s.catalog = None;
     el().key("backdrop").absolute(0.0, 0.0).w_full().h_full().center().fill(Color::BLACK.alpha(0.4))
         .child(col().key("catalog").role("dialog").label("Inky catalog").modal(true, cancel)
-            .w(480.0).padding(space::S6).gap(space::S3).fill(p.t.card).radius(radius::LG).border(1.0, p.t.card_border)
+            .w(480.0).h(640.0).padding(space::S6).gap(space::S3).fill(p.t.card).radius(radius::LG).border(1.0, p.t.card_border)
             .child(text("Download from Inky").font(type_::TITLE).color(p.t.text))
             .child(row().role("tablist").label("Collection").gap(space::S2).children(tabs))
             .child(text(note).w_full().wrap().font(type_::BODY).color(p.t.text_secondary))
-            .child(col().key("packages").w_full().h(380.0).gap(space::S2).scroll(ScrollSpec::default()).children(rows))
+            .child(col().key("packages").w_full().grow(1.0).gap(space::S2).scroll(ScrollSpec::default()).children(rows))
             .child(text("Choose a package. It downloads to a temporary folder; the copy to the card asks first.")
                 .w_full().wrap().font(type_::LABEL).color(p.t.text_secondary))
             .child(row().w_full().justify_end()
