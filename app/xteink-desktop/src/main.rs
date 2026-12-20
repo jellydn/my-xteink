@@ -40,6 +40,8 @@ pub struct State {
     stock_mismatch: Option<(Firmware, stock::Mismatch)>,
     /// A stock install that replaces the partition table, waiting for its own confirmation.
     repartition: Option<Firmware>,
+    /// A full-flash write of XTEINK's whole image, waiting for its own confirmation.
+    full_flash: Option<Firmware>,
     /// The reader's SD card as a folder on this computer.
     card: Option<PathBuf>,
     /// A font, dictionary or sleep image copy that waits for the user to confirm it.
@@ -76,6 +78,8 @@ enum Event {
     Restored(Result<(), String>),
     /// The OTA slot that now holds the new firmware.
     Installed(Result<u32, String>),
+    /// XTEINK's full image was written over the whole flash.
+    FullFlashed(Result<(), String>),
     Copied(Result<String, String>),
     Listed(Collection, Result<Vec<Package>, String>),
     /// Stock firmware downloaded from XTEINK, ready for the install sheet.
@@ -99,6 +103,7 @@ impl State {
             install: None,
             stock_mismatch: None,
             repartition: None,
+            full_flash: None,
             card: None,
             sd_install: None,
             catalog: None,
@@ -316,6 +321,15 @@ impl State {
         }
     }
 
+    /// Called only from the full-flash sheet's confirm button.
+    fn full_flash_confirmed(&mut self) {
+        let (Some(chosen), Some(model)) = (self.full_flash.take(), self.model) else { return };
+        self.spawn("Writing XTEINK's full image", move |port, library, send| {
+            let result = stock::flash_full(&port, &library, &chosen, model, &mut |p| send(Event::Progress(p)));
+            Event::FullFlashed(result.map_err(|e| e.to_string()))
+        });
+    }
+
     fn run_install(&mut self, chosen: Firmware, table: TableChoice) {
         let Some(model) = self.model else { return };
         self.spawn("Installing firmware", move |port, library, send| {
@@ -372,6 +386,11 @@ impl State {
                     Err(e) => self.notice = Some(Notice::Error(e.to_string())),
                 }
             }
+            Event::FullFlashed(Ok(())) => {
+                self.notice = Some(Notice::Ok(
+                    "XTEINK's full image written and verified. Restart the reader if it does not restart; it starts stock firmware as from the factory. To go back, restore your backup.".into(),
+                ));
+            }
             Event::Copied(Ok(line)) => {
                 self.notice = Some(Notice::Ok(format!("{line} Eject the drive, then restart the reader so it finds the new files.")));
             }
@@ -381,7 +400,8 @@ impl State {
             | Event::Installed(Err(e))
             | Event::Copied(Err(e))
             | Event::Downloaded(_, Err(e))
-            | Event::Stock(Err(e)) => {
+            | Event::Stock(Err(e))
+            | Event::FullFlashed(Err(e)) => {
                 self.notice = Some(Notice::Error(e));
             }
         }

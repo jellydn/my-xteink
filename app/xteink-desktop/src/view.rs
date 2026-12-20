@@ -38,6 +38,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(s.install.as_ref().map(|chosen| install_sheet(s, chosen, p)))
         .children(s.stock_mismatch.as_ref().map(|(chosen, mismatch)| mismatch_sheet(chosen, mismatch, p)))
         .children(s.repartition.as_ref().map(|chosen| repartition_sheet(s, chosen, p)))
+        .children(s.full_flash.as_ref().map(|chosen| full_flash_sheet(s, chosen, p)))
         .children(s.catalog.as_ref().map(|open| catalog_sheet(s, open, p)))
         .children(s.sd_install.as_ref().map(|plan| sd_sheet(s, plan, p)))
 }
@@ -261,7 +262,7 @@ fn install_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
         Some(Ok(image)) => image.as_str(),
         _ => "none",
     };
-    let stock = if chosen.partition_table.is_some() {
+    let stock = if chosen.full_image.is_some() {
         "\n\nThis is XTEINK's stock firmware from XTEINK's server. The app installs only its app; the bootloader, partition table and your data stay as they are."
     } else {
         ""
@@ -294,27 +295,32 @@ fn mismatch_sheet(chosen: &Firmware, mismatch: &xteink_core::stock::Mismatch, p:
     };
     let replace = match &mismatch.change.blocked {
         Some(why) => format!("The new table cannot be installed: {why}"),
-        None => "Or replace the table: this installs XTEINK's current image with its new partition table. It erases the changed data partitions, and the next sheet asks you again.".to_string(),
+        None => "Or replace the table: this installs XTEINK's current app with its new partition table and erases the changed data partitions. On the X4 Classic, stock did not boot this way.".to_string(),
     };
+    let full = "Or flash the full image, as XTEINK's web flasher does: it erases the whole flash and writes XTEINK's bootloader, table and app, so the reader starts as from the factory and can update itself over Wi-Fi. The next sheet asks you again.";
     let body = format!(
-        "{} needs another partition table than this reader has:\n\n{}\n\nThe stock firmware keeps its data in these partitions, so it must not run on the old table.\n\n{restore}\n\n{replace}",
+        "{} needs another partition table than this reader has:\n\n{}\n\nThe stock firmware keeps its data in these partitions, so it must not run on the old table.\n\n{restore}\n\n{replace}\n\n{full}",
         chosen.name,
         changes.join("\n")
     );
     let mut choices = row().key("mismatch-actions").gap(space::S2);
     if let Some(backup) = mismatch.stock_backup.clone() {
-        choices = choices.child(el().key("mismatch-restore").role("button").label("Restore backup…").focusable(true).h(30.0).px(space::S3)
+        choices = choices.child(el().key("mismatch-restore").role("button").label("Restore…").focusable(true).h(30.0).px(space::S3)
             .center().radius(radius::MD).fill(p.accent).hover(p.accent.alpha(0.85)).press(p.t.press)
             .on_press(move |s: &mut State| {
                 s.stock_mismatch = None;
                 s.confirm = Some(backup.clone());
             })
-            .child(text("Restore backup…").font(type_::LABEL).color(Color::WHITE).a11y_hidden()));
+            .child(text("Restore…").font(type_::LABEL).color(Color::WHITE).a11y_hidden()));
     }
     let can_replace = mismatch.change.blocked.is_none();
-    choices = choices.child(button(p, "mismatch-replace", "Replace table…", Kind::Plain, can_replace, |s: &mut State, _| {
-        s.repartition = s.stock_mismatch.take().map(|(chosen, _)| chosen);
-    }));
+    choices = choices
+        .child(button(p, "mismatch-replace", "New table…", Kind::Plain, can_replace, |s: &mut State, _| {
+            s.repartition = s.stock_mismatch.take().map(|(chosen, _)| chosen);
+        }))
+        .child(button(p, "mismatch-full", "Full flash…", Kind::Plain, true, |s: &mut State, _| {
+            s.full_flash = s.stock_mismatch.take().map(|(chosen, _)| chosen);
+        }));
     sheet(p, "The reader's partition table differs", body, None, choices, |s| s.stock_mismatch = None)
 }
 
@@ -335,6 +341,25 @@ fn repartition_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
     };
     let confirm = button(p, "confirm-repartition", "Erase data and install", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.repartition_confirmed());
     sheet(p, "Replace the partition table and erase data?", body, refusal, confirm, |s| s.repartition = None)
+}
+
+/// The separate confirmation for writing XTEINK's whole image over the whole flash.
+fn full_flash_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
+    let port = s.port().map_or("no port selected", |port| port.name.as_str());
+    let backup = match &s.guard {
+        Some(Ok(image)) => image.as_str(),
+        _ => "none",
+    };
+    let body = format!(
+        "This erases the whole flash on {port} and writes {} from address 0, as XTEINK's web flasher does:\n\n• XTEINK's bootloader and partition table replace the reader's own.\n• Both app slots are overwritten, so CrossInk is gone until you restore.\n• Settings and Wi-Fi networks on the reader are erased. The SD card is not touched.\n\nThe reader then starts stock firmware as from the factory, and it can update itself over Wi-Fi to XTEINK's newest release. If the write stops, the reader may not start. The chip's download mode is in its ROM, not in flash, so it usually still works then, and you can restore your backup with this app.\n\nBefore writing, the app checks that your newest verified backup ({backup}) holds the firmware now on the reader, and after writing it compares the whole flash with a device MD5.",
+        chosen.name
+    );
+    let refusal = match (&s.guard, s.model) {
+        (Some(Ok(_)), Some(_)) => None,
+        _ => Some("Read chip info, choose the model and back up full flash first.".to_string()),
+    };
+    let confirm = button(p, "confirm-full-flash", "Erase all and flash", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.full_flash_confirmed());
+    sheet(p, "Erase the whole flash and write XTEINK's image?", body, refusal, confirm, |s| s.full_flash = None)
 }
 
 /// A modal sheet that shows `confirm` only when there is no `refusal`.
@@ -423,7 +448,7 @@ pub const SCENES: &[Scene] = &[
             model: Some(Model::X4Classic),
             sha256: "a9cf917ea91bbcedc1b87aa21f7515189f0219b4f28cf49c64bfb68f76bc1ce6".into(),
             image: vec![0; 5_718_320],
-            partition_table: None,
+            full_image: None,
         });
     }),
     ("confirm-stock", |s| demo_stock(s)),
@@ -443,6 +468,10 @@ pub const SCENES: &[Scene] = &[
             },
             stock_backup,
         }));
+    }),
+    ("confirm-full-flash", |s| {
+        demo_stock(s);
+        s.full_flash = s.install.take();
     }),
     ("confirm-repartition", |s| {
         demo_stock(s);
@@ -469,7 +498,7 @@ pub const SCENES: &[Scene] = &[
             model: Some(Model::X4Classic),
             sha256: "a9cf917ea91bbcedc1b87aa21f7515189f0219b4f28cf49c64bfb68f76bc1ce6".into(),
             image: vec![0; 5_718_320],
-            partition_table: None,
+            full_image: None,
         });
     }),
     ("sd-card", |s| {
@@ -542,7 +571,7 @@ fn demo_stock(s: &mut State) {
         model: Some(Model::X4Classic),
         sha256: "67f84a1eeef215eca9cb766b4de0a735f800f18b27c49b850f39ad5de86086ca".into(),
         image: vec![0; 6_543_530],
-        partition_table: Some(Vec::new()),
+        full_image: Some(Vec::new()),
     });
 }
 

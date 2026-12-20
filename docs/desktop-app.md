@@ -119,6 +119,17 @@ firmware…**: a verified backup of this device and a chosen model.
      data, table, then boot entry, and each region is checked with a device MD5. If the write
      stops after the table and before the boot entry, the reader may not start. Recover it in
      download mode by restoring the backup with this app.
+   - **Full flash…** A second sheet explains the risk, and **Erase all and flash** confirms it.
+     The app writes XTEINK's whole image from address 0 and erases the rest of the flash, as
+     XTEINK's web flasher does: XTEINK's bootloader, partition table and app replace the
+     reader's, and both app slots, settings and Wi-Fi networks are erased. The SD card is not
+     touched. The reader then starts stock firmware as from the factory, and stock firmware can
+     update itself over Wi-Fi to XTEINK's newest release, such as Licorice 20261218 on the X4
+     Classic. This is the only choice that also replaces the bootloader. Before it writes, the
+     app checks the newest verified backup as for **Replace table…**, and after it writes, it
+     compares the whole flash with a device MD5. If the write stops, the reader may not start;
+     the chip's download mode is in ROM, so it usually still connects, and **Restore from
+     backup…** puts the old flash back. Not tested on a reader yet.
    - **Cancel**.
 
    The X4 Classic tested on 2026-12-20 has this mismatch: its factory table has `spiffs` at

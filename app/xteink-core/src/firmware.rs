@@ -40,9 +40,9 @@ pub struct Firmware {
     pub model: Option<Model>,
     pub sha256: String,
     pub image: Vec<u8>,
-    /// The partition table a stock image was published with. Stock firmware keeps its data in
-    /// fixed partitions, so [`install`] refuses a device whose table is different.
-    pub partition_table: Option<Vec<u8>>,
+    /// The merged full-flash image a stock app came out of. Its partition table is the one stock
+    /// firmware keeps its data in, so [`install`] refuses a device whose table is different.
+    pub full_image: Option<Vec<u8>>,
 }
 
 impl Firmware {
@@ -72,7 +72,12 @@ impl Firmware {
 
         let sha256 = Sha256::digest(&image).iter().map(|b| format!("{b:02x}")).collect();
         let model = Model::named_in(&image);
-        Ok(Firmware { name, chip: shape.chip, model, sha256, image, partition_table: None })
+        Ok(Firmware { name, chip: shape.chip, model, sha256, image, full_image: None })
+    }
+
+    /// The partition table of the full image a stock app came from.
+    pub fn partition_table(&self) -> Option<&[u8]> {
+        self.full_image.as_ref()?.get(PARTITION_TABLE_OFFSET as usize..(PARTITION_TABLE_OFFSET + PARTITION_TABLE_LEN) as usize)
     }
 }
 
@@ -148,7 +153,7 @@ pub fn check_install(firmware: &Firmware, device: &DeviceInfo, model: Model) -> 
 /// Refuses a stock image on a device whose partition table differs from the one it was published
 /// with, such as an X4 whose table CrossPoint or another firmware changed.
 pub fn check_table(firmware: &Firmware, device_table: &[u8]) -> Result<()> {
-    let Some(expected) = &firmware.partition_table else { return Ok(()) };
+    let Some(expected) = firmware.partition_table() else { return Ok(()) };
     let parse = |bytes: &[u8]| PartitionTable::try_from_bytes(bytes).ok();
     match (parse(expected), parse(device_table)) {
         (Some(want), Some(have)) if want == have => Ok(()),
@@ -338,6 +343,13 @@ fn active_entry(otadata: &[u8]) -> Option<(u32, u32)> {
         .max_by_key(|&(_, seq)| seq)
 }
 
+/// [`check_backup_is_current`] with the layout read from the device.
+pub(crate) fn check_backup_holds_device(device: &mut Device, backup: &backup::Backup) -> Result<()> {
+    let table = device.read_region(PARTITION_TABLE_OFFSET, PARTITION_TABLE_LEN)?;
+    let layout = OtaLayout::parse(&table, device.info.flash_size)?;
+    check_backup_is_current(device, backup, &layout)
+}
+
 /// Refuses unless `backup` holds the bootloader, partition table, boot entries and both app slots
 /// that are on the device now, so restoring it undoes a table replacement exactly. Data
 /// partitions are not compared: the reader writes them while it runs.
@@ -380,13 +392,13 @@ pub fn install(
         check_install(firmware, &device.info, model)?;
         let table = device.read_region(PARTITION_TABLE_OFFSET, PARTITION_TABLE_LEN)?;
         let layout = OtaLayout::parse(&table, device.info.flash_size)?;
-        let new_table = match (table_choice, &firmware.partition_table) {
+        let new_table = match (table_choice, firmware.partition_table()) {
             (TableChoice::Replace, Some(stock)) => match compare_tables(stock, &table, device.info.flash_size)? {
                 None => None,
                 Some(Repartition { blocked: Some(why), .. }) => return Err(Error::Refused(why)),
                 Some(change) => {
                     check_backup_is_current(device, &backup, &layout)?;
-                    Some((stock.clone(), change.erase))
+                    Some((stock, change.erase))
                 }
             },
             _ => {
@@ -402,7 +414,7 @@ pub fn install(
             // Data, then the table, then the boot entry: until the boot entry changes, the
             // running firmware still boots, because its app slot and otadata stay where they are.
             regions.extend(erase.iter().zip(&blank).map(|(&(offset, _), data)| (offset, data.as_slice())));
-            regions.push((PARTITION_TABLE_OFFSET, stock));
+            regions.push((PARTITION_TABLE_OFFSET, *stock));
         }
         regions.push((plan.sector_offset, &plan.sector));
 
@@ -583,7 +595,7 @@ pub(crate) mod tests {
         let firmware = |marker: &[u8]| {
             let mut image = tiny_image();
             image.extend_from_slice(marker);
-            Firmware { name: "fw.bin".into(), chip: "esp32s3", model: Model::named_in(&image), sha256: String::new(), image, partition_table: None }
+            Firmware { name: "fw.bin".into(), chip: "esp32s3", model: Model::named_in(&image), sha256: String::new(), image, full_image: None }
         };
         let classic = firmware(b"\0CrossInk_X4_Classic\0");
         assert_eq!(classic.model, Some(Model::X4Classic));
