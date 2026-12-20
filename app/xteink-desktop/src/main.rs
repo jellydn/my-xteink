@@ -16,6 +16,7 @@ use xteink_core::backup::{self, Backup};
 use xteink_core::device::{Device, DeviceInfo, Model, Progress};
 use xteink_core::firmware::{self, Firmware};
 use xteink_core::ports::{self, Port};
+use xteink_core::sdcard::{self, Install, Kind};
 
 pub struct State {
     library: PathBuf,
@@ -32,6 +33,10 @@ pub struct State {
     confirm: Option<Backup>,
     /// A firmware install that waits for the user to confirm it.
     install: Option<Firmware>,
+    /// The reader's SD card as a folder on this computer.
+    card: Option<PathBuf>,
+    /// A font, dictionary or sleep image copy that waits for the user to confirm it.
+    sd_install: Option<Install>,
     notice: Option<Notice>,
     events: Receiver<Event>,
     sender: Sender<Event>,
@@ -56,6 +61,7 @@ enum Event {
     Restored(Result<(), String>),
     /// The OTA slot that now holds the new firmware.
     Installed(Result<u32, String>),
+    Copied(Result<String, String>),
 }
 
 impl State {
@@ -71,6 +77,8 @@ impl State {
             busy: None,
             confirm: None,
             install: None,
+            card: None,
+            sd_install: None,
             notice: None,
             events,
             sender,
@@ -107,12 +115,21 @@ impl State {
         }
     }
 
-    /// Runs `job` on a worker thread with a channel back to `poll`.
+    /// Runs a device `job` on a worker thread with the selected port.
     fn spawn(&mut self, what: &'static str, job: impl FnOnce(Port, PathBuf, &dyn Fn(Event)) -> Event + Send + 'static) {
-        let (Some(port), None) = (self.port().cloned(), &self.busy) else { return };
+        let Some(port) = self.port().cloned() else { return };
+        let library = self.library.clone();
+        self.spawn_job(what, move |send| job(port, library, send));
+    }
+
+    /// Runs `job` on a worker thread with a channel back to `poll`. One job at a time.
+    fn spawn_job(&mut self, what: &'static str, job: impl FnOnce(&dyn Fn(Event)) -> Event + Send + 'static) {
+        if self.busy.is_some() {
+            return;
+        }
         self.busy = Some(Busy { what, progress: None });
         self.notice = None;
-        let (sender, waker, library) = (self.sender.clone(), self.waker.clone(), self.library.clone());
+        let (sender, waker) = (self.sender.clone(), self.waker.clone());
         std::thread::spawn(move || {
             let send = |event| {
                 let _ = sender.send(event);
@@ -120,7 +137,60 @@ impl State {
                     waker();
                 }
             };
-            send(job(port, library, &send));
+            send(job(&send));
+        });
+    }
+
+    fn choose_card(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: "Choose the reader's SD card (USB Drive mode or a card reader)".into(),
+            directory: Some(PathBuf::from("/Volumes")),
+            ..Default::default()
+        };
+        tx.open_folder(options, |s: &mut State, answer, _| match answer {
+            Ok(Some(path)) => match sdcard::check_card(&path) {
+                Ok(()) => s.card = Some(path),
+                Err(e) => s.notice = Some(Notice::Error(e.to_string())),
+            },
+            Ok(None) => {}
+            Err(e) => s.notice = Some(Notice::Error(e.to_string())),
+        });
+    }
+
+    /// Asks for the source, plans the install, and opens the confirmation sheet. Nothing is
+    /// written to the card until the user confirms.
+    fn choose_sd_source(&mut self, kind: Kind, tx: &mut Tx) {
+        let (title, folder) = match kind {
+            Kind::Font => ("Choose one font family folder", true),
+            Kind::Dictionary => ("Choose a StarDict dictionary folder", true),
+            Kind::SleepImage => ("Choose a sleep image", false),
+        };
+        let options = FileDialogOptions { title: title.into(), ..Default::default() };
+        let on_answer = move |s: &mut State, answer: rune::FileDialogResult, _: &mut Tx| {
+            let (Ok(Some(source)), Some(card)) = (answer, s.card.clone()) else { return };
+            let planned = match kind {
+                Kind::Font => sdcard::plan_font(&card, &source, s.model),
+                Kind::Dictionary => sdcard::plan_dictionary(&card, &source),
+                Kind::SleepImage => sdcard::plan_sleep_image(&card, &source),
+            };
+            match planned {
+                Ok(plan) => s.sd_install = Some(plan),
+                Err(e) => s.notice = Some(Notice::Error(e.to_string())),
+            }
+        };
+        if folder {
+            tx.open_folder(options, on_answer);
+        } else {
+            tx.open_file(options.filter("Image", &["png", "jpg", "jpeg"]), on_answer);
+        }
+    }
+
+    /// Called only from the SD-card confirmation sheet's button.
+    fn sd_install_confirmed(&mut self) {
+        let (Some(plan), Some(card)) = (self.sd_install.take(), self.card.clone()) else { return };
+        self.spawn_job("Copying to the SD card", move |_| {
+            let result = sdcard::apply(&card, &plan).map(|()| format!("{} copied to {} and verified.", plan.name, plan.dest.display()));
+            Event::Copied(result.map_err(|e| e.to_string()))
         });
     }
 
@@ -215,7 +285,14 @@ impl State {
                     "Firmware written to app slot {slot} and verified. The reader restarts into it. To go back, restore your backup."
                 )));
             }
-            Event::Info(Err(e)) | Event::BackedUp(Err(e)) | Event::Restored(Err(e)) | Event::Installed(Err(e)) => {
+            Event::Copied(Ok(line)) => {
+                self.notice = Some(Notice::Ok(format!("{line} Eject the drive, then restart the reader so it finds the new files.")));
+            }
+            Event::Info(Err(e))
+            | Event::BackedUp(Err(e))
+            | Event::Restored(Err(e))
+            | Event::Installed(Err(e))
+            | Event::Copied(Err(e)) => {
                 self.notice = Some(Notice::Error(e));
             }
         }
@@ -244,7 +321,7 @@ fn main() {
             changed
         }),
         scenes: view::SCENES,
-        ..AppSpec::new("XTEINK X4", (560.0, 600.0), State::new, view::view)
+        ..AppSpec::new("XTEINK X4", (600.0, 820.0), State::new, view::view)
     };
     App::new(spec).run();
 }

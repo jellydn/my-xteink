@@ -31,9 +31,50 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(header)
         .child(ports_card(s, p))
         .child(device_card(s, p))
+        .child(sd_card(s, p))
         .children(status(s, p))
         .children(s.confirm.as_ref().map(|chosen| confirm_sheet(s, chosen, p)))
         .children(s.install.as_ref().map(|chosen| install_sheet(s, chosen, p)))
+        .children(s.sd_install.as_ref().map(|plan| sd_sheet(s, plan, p)))
+}
+
+fn sd_card(s: &State, p: Paint) -> El {
+    use xteink_core::sdcard::Kind as Sd;
+    let line = match &s.card {
+        Some(card) => fact(p, "card-path", "SD card", &card.display().to_string()),
+        None => text("On the reader, open File Transfer > USB Drive and connect it, or put its SD card in a card reader. Then choose the drive.")
+            .key("card-hint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary),
+    };
+    let ready = s.card.is_some() && s.busy.is_none();
+    let actions = row().key("sd-actions").gap(space::S2)
+        .child(button(p, "choose-card", "Choose SD card…", Kind::Plain, s.busy.is_none(), |s: &mut State, tx| s.choose_card(tx)))
+        .child(button(p, "add-font", "Add font…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::Font, tx)))
+        .child(button(p, "add-dictionary", "Add dictionary…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::Dictionary, tx)))
+        .child(button(p, "add-sleep", "Add sleep image…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::SleepImage, tx)));
+    card(p, "sd", "SD card: fonts, dictionaries, sleep images").child(line).child(actions)
+}
+
+fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
+    use xteink_core::sdcard::Kind as Sd;
+    let card = s.card.as_ref().map_or_else(|| "no card".to_string(), |c| c.display().to_string());
+    let what = match plan.kind {
+        Sd::Font => "font family",
+        Sd::Dictionary => "dictionary",
+        Sd::SleepImage => "sleep image (480×800 grayscale BMP)",
+    };
+    let after = match plan.kind {
+        Sd::Font => "Then choose it in Settings > Reader > Font Options > Font Family.",
+        Sd::Dictionary => "Then choose it in Settings > Reader > Dictionary.",
+        Sd::SleepImage => "Then set Settings > Display > Sleep Screen > Wallpaper to Custom.",
+    };
+    let names: Vec<&str> = plan.files.iter().map(|(name, _)| name.as_str()).collect();
+    let replaces = plan.replaces.as_ref().map_or(String::new(), |old| format!("\n\nThis replaces {old}."));
+    let body = format!(
+        "This copies the {what} {} ({} files, {}) to {}/{} on the card.\n\n{}{replaces}\n\nEach file is read back and checked. {after}",
+        plan.name, names.len(), mib(plan.bytes()), card, plan.dest.display(), names.join(", ")
+    );
+    let copy = button(p, "confirm-copy", "Copy to card", Kind::Primary, true, |s: &mut State, _| s.sd_install_confirmed());
+    sheet(p, "Copy to the reader's SD card?", body, None, copy, |s| s.sd_install = None)
 }
 
 fn ports_card(s: &State, p: Paint) -> El {
@@ -125,7 +166,7 @@ fn status(s: &State, p: Paint) -> Option<El> {
                 let fraction = if pr.step == Step::Verifying || pr.total == 0 { 1.0 } else { pr.done as f32 / pr.total as f32 };
                 (format!("{}: {step} {} of {}", busy.what, mib(pr.done), mib(pr.total)), fraction)
             }
-            None => (format!("{}: connecting…", busy.what), 0.0),
+            None => (format!("{}: starting…", busy.what), 0.0),
         };
         let bar = el().key("bar-track").w_full().h(6.0).radius(3.0).fill(p.t.control_track)
             .child(el().key("bar").w_frac(fraction).h(6.0).radius(3.0).fill(p.accent));
@@ -286,6 +327,23 @@ pub const SCENES: &[Scene] = &[
             model: Some(Model::X4Classic),
             sha256: "a9cf917ea91bbcedc1b87aa21f7515189f0219b4f28cf49c64bfb68f76bc1ce6".into(),
             image: vec![0; 5_718_320],
+        });
+    }),
+    ("sd-card", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+    }),
+    ("confirm-dictionary", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        s.sd_install = Some(xteink_core::sdcard::Install {
+            kind: xteink_core::sdcard::Kind::Dictionary,
+            name: "Webster1913".into(),
+            dest: ".dictionaries/Webster1913".into(),
+            files: ["web1913.dict.dz", "web1913.idx", "web1913.ifo"]
+                .map(|n| (n.to_string(), xteink_core::sdcard::Source::Bytes(vec![0; 4 << 20])))
+                .into(),
+            replaces: Some("the installed dictionary .dictionaries/Webster1913".into()),
         });
     }),
     ("no-backup", |s| {

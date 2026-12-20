@@ -5,11 +5,13 @@
 //! - [`backup`] stores a full-flash image with a JSON manifest, verifies it, and guards later
 //!   flashing on a verified backup of the same device.
 //! - [`firmware`] installs an app image into the inactive OTA slot, behind that guard.
+//! - [`sdcard`] installs fonts, dictionaries and sleep images on the reader's SD card.
 
 pub mod backup;
 pub mod device;
 pub mod firmware;
 pub mod ports;
+pub mod sdcard;
 
 mod error;
 

@@ -7,12 +7,12 @@ backup, and installs firmware. It uses the [`espflash`](https://crates.io/crates
 crate, so you do not need Python or esptool. The UI uses [Rune](https://github.com/anomalyco/rune).
 macOS is the main host. Linux builds too.
 
-Status: Phases 1 to 3 are done. Unit tests and headless UI snapshots pass. On an X4 Classic
+Status: Phases 1 to 4 are built. Unit tests and headless UI snapshots pass. On an X4 Classic
 (esp32s3 v0.2, 16 MiB, USB ID 303A:1001) on 2026-12-20, Rescan, Read chip info, Back up full flash
 and Install firmware (CrossInk RC-2) all worked; see the
-[install record](../experiments/x4c-crossink-rc2-install.md). **Restore is not yet tested on a
-real device, and nothing is tested on an X4 or X4 Pro.** Record the device model, hardware revision, firmware version and date of your first
-run in `experiments/` before you rely on a restore.
+[install record](../experiments/x4c-crossink-rc2-install.md). **Restore and the SD-card installs
+are not yet tested on a real device, and nothing is tested on an X4 or X4 Pro.** Record the date
+and result of each first run in `experiments/`.
 
 ## Build and run
 
@@ -81,6 +81,35 @@ The bootloader, partition table, NVS settings and the other app slot are not tou
 write stops early, the old boot entry still points at the old firmware. To go back fully,
 restore the backup.
 
+## Fonts, dictionaries and sleep images (Phase 4)
+
+These go on the reader's SD card, not into flash, so they need no backup. The app still shows
+what it will copy and waits for **Copy to card**.
+
+1. Make the SD card visible on the Mac. On the X4 Classic or X4 Pro, open **Home > File
+   Transfer > USB Drive** and connect the cable. On any model, you can also put the card in a
+   card reader. Then click **Choose SD card…** and pick the drive under `/Volumes`.
+2. Click one of the add buttons:
+   - **Add font…**: choose one family folder. It holds `.cpfont` packs, or static `.ttf`/`.otf`
+     files on the X4 Classic and X4 Pro only. Do not mix the two kinds. The family goes to
+     `/.fonts/<Family>/`. Pick it in **Settings > Reader > Font Options > Font Family**.
+     `.ttf`/`.otf` needs the model chosen in the Device card first.
+   - **Add dictionary…**: choose a StarDict folder with an uncompressed `.idx` and a matching
+     `.dict` or `.dict.dz` (plus `.ifo` and `.syn` if present). A doubly nested folder from a zip is
+     flattened. It goes to `/.dictionaries/<Name>/`, or to `/dictionaries/` when only that folder
+     exists on the card, because the reader ignores `/dictionaries/` once `/.dictionaries/`
+     exists. Pick it in **Settings > Reader > Dictionary**.
+   - **Add sleep image…**: choose a PNG or JPEG. The app converts it to a 480×800 8-bit grayscale
+     BMP that fits inside white borders, and saves it in `/.sleep/` (or `/sleep/` when only that
+     exists). Set **Settings > Display > Sleep Screen > Wallpaper** to **Custom**.
+3. Each file is written under a `.part` name, renamed, then read back and compared by SHA-256.
+4. Eject the drive on the Mac before you unplug the cable, then restart the reader so it finds
+   the new files.
+
+Rules come from CrossInk's [SD Card Fonts](https://github.com/uxjulia/CrossInk/blob/main/docs/sd-card-fonts.md),
+[Dictionary](https://github.com/uxjulia/CrossInk/blob/main/docs/dictionary.md) and
+[Sleep Screen](https://github.com/uxjulia/CrossInk/blob/main/docs/user-guide.md#37-sleep-screen) docs.
+
 ## Backup files
 
 Backups go to one folder so the flashing guard can find them:
@@ -134,7 +163,7 @@ device MAC, your Wi-Fi credentials and other settings, and may hold book data.
 
 | Crate | Role |
 | --- | --- |
-| `xteink-core` | No UI. `ports`: USB serial scan and VID/PID match. `device`: espflash session (info, read, write, device-side MD5). `backup`: manifest, verification, restore target check, flashing guard. |
+| `xteink-core` | No UI. `ports`: USB serial scan and VID/PID match. `device`: espflash session (info, read, write, device-side MD5). `backup`: manifest, verification, restore target check, flashing guard. `firmware`: OTA install. `sdcard`: font, dictionary and sleep-image installs. |
 | `xteink-desktop` | Rune window. Device work runs on a worker thread and reports progress to the UI thread. |
 
 ## Check the UI without a device
@@ -149,7 +178,7 @@ cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 ```
 
 Scenes: `detected`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
-`confirm-install`, `pick-model`, `wrong-model`.
+`confirm-install`, `pick-model`, `wrong-model`, `sd-card`, `confirm-dictionary`.
 
 ## Known limits and open questions
 
