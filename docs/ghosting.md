@@ -10,9 +10,9 @@ display-driver revisions.
 Owner's observation (2026-12-20): **no more ghosting on CrossInk v2.1.0-RC-2.** This
 matches the X4 Classic comment on #950. The install is recorded in
 [x4c-crossink-rc2-install](../experiments/x4c-crossink-rc2-install.md). The display controller
-is the **UC8179**, the controller named in the #950 reports. The anti-aliasing and refresh
-settings in use are not recorded yet. Note them from Reader settings before you compare with
-CrossPoint.
+is the **UC8179**, the controller named in the #950 reports. The owner reads with
+**anti-aliasing on** and **refresh every 10 pages**, so RC-2 fixed it without the
+anti-aliasing workaround. Use the same settings when you compare with CrossPoint.
 
 ## Open issues
 

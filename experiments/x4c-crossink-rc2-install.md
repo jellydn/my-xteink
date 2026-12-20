@@ -12,6 +12,7 @@ Date: 2026-12-20. Result: **installed and booting**. The owner reports no more g
 | Flash | 16 MiB | Desktop app |
 | USB ID | `303A:1001`, "USB JTAG/serial debug unit" | macOS ioreg |
 | Display controller | UC8179 | CrossInk About screen, Screen line |
+| Reader settings | Anti-aliasing on, refresh every 10 pages | Owner, during the ghosting check |
 | Firmware before | Vendor stock; version not recorded | Both OTA slots held the same build |
 | Firmware after | `2.1.0-4eefdc6-RC`, build `x4-classic / 4eefdc6 / Clean` | CrossInk About screen |
 | Device profile | `xteink_x4_classic` | CrossInk About screen |
@@ -54,7 +55,7 @@ Done with the [desktop app](../docs/desktop-app.md) on macOS (runner acx-mac), o
 - A read-only otadata read-back after the boot showed sector 0 seq 5 VALID and sector 1 seq 6 VALID. The reader boots app1, and RC-2 marked itself valid, so the bootloader does not roll it back.
 - The owner's photo shows the CrossInk home screen: recent books, then Browse Files, Library, Plugins, Reading Stats, Clippings, File Transfer and Settings.
 - **Settings → System → About** shows firmware `2.1.0-4eefdc6-RC` with device profile `xteink_x4_classic`. That matches the release file's commit and the model chosen in the app.
-- **Ghosting:** the owner reports that the artifacts seen on the earlier CrossInk build are gone on RC-2. See [ghosting](../docs/ghosting.md). This is an owner observation, not a measurement.
+- **Ghosting:** the owner reports that the artifacts seen on the earlier CrossInk build are gone on RC-2, with anti-aliasing on and a full refresh every 10 pages. See [ghosting](../docs/ghosting.md). This is an owner observation, not a measurement.
 
 ## First attempt failed safely
 
