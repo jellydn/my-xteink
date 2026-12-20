@@ -108,7 +108,8 @@ what it will copy and waits for **Copy to card**.
 3. Each file is written under a `.part` name, renamed, then read back and compared by SHA-256.
    When a font family or dictionary replaces one with the same name, the old files that the new
    set does not have are then deleted, so an old `.cpfont` cannot sit beside new `.ttf` files.
-   Other sleep images stay.
+   Other sleep images stay. On macOS, the app also deletes the `._<name>` AppleDouble files that
+   macOS writes beside each new file and folder on a FAT card.
 4. Eject the drive on the Mac before you unplug the cable, then restart the reader so it finds
    the new files.
 

@@ -77,6 +77,19 @@ fn folder_name(path: &Path) -> Result<String> {
         .ok_or_else(|| Error::Refused(format!("{} has no folder name.", path.display())))
 }
 
+/// macOS tags every file and folder this app creates with `com.apple.provenance`, which cannot be
+/// removed. FAT has no extended attributes, so macOS stores it in a `._<name>` AppleDouble file
+/// beside the item. Delete that file so the card gets only what the user confirmed.
+fn remove_apple_double(path: &Path) -> Result<()> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return Ok(()) };
+    let mut sidecar = std::ffi::OsString::from("._");
+    sidecar.push(name);
+    match std::fs::remove_file(parent.join(sidecar)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
 fn files_in(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
         .flatten()
@@ -255,7 +268,11 @@ fn encode_bmp(img: &image::GrayImage) -> Vec<u8> {
 pub fn apply(root: &Path, install: &Install) -> Result<()> {
     check_card(root)?;
     let dir = root.join(&install.dest);
+    let created: Vec<PathBuf> = dir.ancestors().take_while(|d| *d != root && !d.exists()).map(Path::to_path_buf).collect();
     std::fs::create_dir_all(&dir)?;
+    for folder in &created {
+        remove_apple_double(folder)?;
+    }
     for (name, source) in &install.files {
         let data = match source {
             Source::File(path) => std::fs::read(path)?,
@@ -267,6 +284,7 @@ pub fn apply(root: &Path, install: &Install) -> Result<()> {
         if Sha256::digest(std::fs::read(dir.join(name))?) != Sha256::digest(&data) {
             return Err(Error::Refused(format!("{name} did not read back the same from the card.")));
         }
+        remove_apple_double(&dir.join(name))?;
     }
     if install.kind != Kind::SleepImage {
         for old in files_in(&dir)? {
