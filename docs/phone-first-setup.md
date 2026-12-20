@@ -50,7 +50,7 @@ Both upstream READMEs warn that these are low-power chips: very large folders
 and complex EPUBs can be slow. In practice:
 
 - keep one folder to a modest number of books and let the index build once;
-- run the EPUB Optimizer (CrossPoint web UI) on heavy files;
+- run the [Inky EPUB Optimizer](inky-tools.md) with the **X4 Classic** profile, or the optimizer in CrossPoint's web UI, on heavy files;
 - clear the SD cache from the web UI after a large reshuffle;
 - wait for indexing to finish before judging page turns.
 

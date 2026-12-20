@@ -54,6 +54,10 @@ from highlights.
 If IPA pronunciation symbols show as `?`, install an SD-card font that covers
 IPA and select it as the reading font — the built-in faces do not include them.
 
+## Preparing dictionaries with Inky
+
+[Inky's Dictionary Tools](https://inky.crossink.dev/#dictionary-tools) can prepare StarDict files for CrossInk firmware, alongside its [EPUB optimizer](inky-tools.md). Check the resulting file layout against the folder structure above before copying it to the SD card.
+
 ## Where to get StarDict files
 
 - [reader.dict](https://www.reader-dict.com) — Wiktionary snapshots, many languages.
