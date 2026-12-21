@@ -273,7 +273,8 @@ pub(crate) fn whole_card(s: &State, p: Paint) -> El {
         format!("{} files, {}", m.card.len(), mib(m.card.iter().map(|f| f.len).sum()))
     };
     let facts = [
-        fact(p, "whole-folder", "Folder", &setup.dir.display().to_string()),
+        // The full path does not fit the card; Finish names it in full.
+        fact(p, "whole-folder", "Folder", &format!("setups/{}", setup.dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))),
         fact(p, "whole-flash", "Flash", &format!("device {}", m.mac)),
         fact(p, "whole-card", "SD card", &card_line),
         fact(p, "whole-settings", "Settings", if m.settings.is_some() { "included" } else { "not added" }),

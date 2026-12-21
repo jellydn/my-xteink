@@ -571,9 +571,9 @@ pub const SCENES: &[Scene] = &[
         s.card = Some("/Volumes/X4C".into());
         s.whole = Some(crate::guided::Whole::Restoring(demo_setup()));
         s.card_restore = Some(xteink_core::setup_backup::CardPlan {
-            files: 9,
-            bytes: 48 << 20,
-            replaces: vec!["dictionaries/wikdict-en-vi.zip".into(), ".sleep/cat.bmp".into()],
+            files: 2,
+            bytes: 9 << 20,
+            replaces: vec!["dictionaries/wikdict-en-vi.zip".into()],
         });
     }),
     ("backing-up", |s| {
