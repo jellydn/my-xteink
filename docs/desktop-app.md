@@ -263,6 +263,8 @@ sheets go ahead without a backup, and each one says "no way back". The choice en
 quits. When the app finds a verified backup of the reader, it still uses it. The guided setup
 still starts with a backup.
 
+![The Install without backup danger sheet](images/app-no-backup.png)
+
 With **Install from file…**, choose an app image such as CrossInk's `firmware-x4-classic-<version>.bin`
 from its [releases](https://github.com/uxjulia/CrossInk/releases). Do not choose a merged
 full-flash image. The button also needs a chosen model. On an X4 Classic or X4 Pro the image must
