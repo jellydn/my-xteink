@@ -10,9 +10,11 @@ macOS is the main host. Linux builds too.
 Status: Phases 1 to 4 are built. Unit tests and headless UI snapshots pass. On an X4 Classic
 (esp32s3 v0.2, 16 MiB, USB ID 303A:1001) on 2026-12-20, Rescan, Read chip info, Back up full flash
 and Install firmware (CrossInk RC-2) all worked; see the
-[install record](../experiments/x4c-crossink-rc2-install.md). **Restore and the SD-card installs
-are not yet tested on a real device, and nothing is tested on an X4 or X4 Pro.** Record the date
-and result of each first run in `experiments/`.
+[install record](../experiments/x4c-crossink-rc2-install.md). On the same reader, Restore from
+backup and Full flash to stock also worked; see the [round trip](../experiments/x4c-stock-roundtrip.md)
+and the [full flash](../experiments/x4c-stock-fullflash.md). **The SD-card installs are not yet
+tested on a real device, and nothing is tested on an X4 or X4 Pro.** Record the date and result of
+each first run in `experiments/`.
 
 ## Build and run
 
@@ -278,7 +280,8 @@ cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 ```
 
 Scenes: `detected`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
-`confirm-install`, `pick-model`, `wrong-model`, `sd-card`, `confirm-dictionary`.
+`confirm-install`, `confirm-stock`, `stock-mismatch`, `confirm-full-flash`, `confirm-repartition`,
+`pick-model`, `wrong-model`, `sd-card`, `inky-catalog`, `confirm-dictionary`.
 
 To test the port list as a device is plugged in and unplugged, keep the window visible on an
 unlocked screen. Rune still runs the 2-second port check while the window is covered, minimised

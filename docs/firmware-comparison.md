@@ -1,17 +1,18 @@
 # Firmware comparison
 
-Research checked 2026-12-16. Hands-on: CrossInk `2.1.0-4eefdc6-RC` installed and running on the
-X4 Classic since 2026-12-20 ([install record](../experiments/x4c-crossink-rc2-install.md)). The
-rest of the table is still pending.
+Research checked 2026-12-16. Hands-on: CrossInk `2.1.0-4eefdc6-RC` ran on the X4 Classic on
+2026-12-20 ([install record](../experiments/x4c-crossink-rc2-install.md)). Later that day the
+reader went back to stock, and it now runs XT Licorice 20261218
+([full flash](../experiments/x4c-stock-fullflash.md)). The rest of the table is still pending.
 
 | Criterion | Stock | CrossPoint | CrossInk |
 |---|---|---|---|
-| Compatibility | Stock baseline backed up; version not recorded | X4C builds documented upstream | Installed: `firmware-x4-classic` RC-2 boots |
+| Compatibility | Factory version not recorded. Licorice 20261124 boots after a full flash and updates itself to 20261218 | X4C builds documented upstream | Installed: `firmware-x4-classic` RC-2 boots |
 | EPUB rendering | Pending | Pending | Pending |
 | Navigation | Pending | Pending | Pending |
 | Typography | Pending | Pending | Pending |
 | Battery life | Pending | Pending | Pending |
-| Recovery | Full-flash backup verified | Pending | Stock still in the other OTA slot; restore not yet tested |
+| Recovery | Full flash of XTEINK's image works; a table-only change does not boot | Pending | Restore from a full-flash backup passed |
 
 ## Sources and limitations
 
