@@ -9,9 +9,10 @@ use xteink_core::device::{DeviceInfo, Model, Step};
 use xteink_core::firmware::Firmware;
 use xteink_core::ports::Port;
 use xteink_core::sdcard::Target;
+use xteink_core::setup::{Channel, Choice};
 use xteink_core::web::{self, Plan, SettingsBackup};
 
-use crate::{Notice, State, WifiChange, guided};
+use crate::{Found, Notice, State, WifiChange, guided};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Paint {
@@ -38,6 +39,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(guided::guided_card(s, p))
         .child(ports_card(s, p))
         .child(device_card(s, p))
+        .child(firmware_card(s, p))
         .child(sd_card(s, p))
         .child(wifi_card(s, p))
         .child(guided::whole_card(s, p));
@@ -342,16 +344,72 @@ fn device_card(s: &State, p: Paint) -> El {
             .key("device-hint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary)],
         Some(info) => device_facts(s, info, p),
     };
-    let guarded = ready && s.model.is_some() && matches!(s.guard, Some(Ok(_)));
-    // Reads on one row, writes on the next, so the two kinds of action stay apart.
-    let reads = row().key("read-actions").gap(space::S2)
+    // Firmware installs are in the Firmware card; the restore stays with the backup it reads.
+    let actions = row().key("device-actions").gap(space::S2)
         .child(button(p, "read-info", "Read chip info", Kind::Plain, ready, |s: &mut State, _| s.read_info()))
-        .child(button(p, "backup", "Back up full flash", Kind::Primary, ready, |s: &mut State, _| { s.guided = None; s.back_up() }));
-    let writes = row().key("write-actions").gap(space::S2)
-        .child(button(p, "install", "Install firmware…", Kind::Plain, guarded, |s: &mut State, tx| { s.guided = None; s.choose_firmware(tx) }))
-        .child(button(p, "install-stock", "Install stock…", Kind::Plain, guarded, |s: &mut State, _| { s.guided = None; s.fetch_stock() }))
+        .child(button(p, "backup", "Back up full flash", Kind::Primary, ready, |s: &mut State, _| { s.guided = None; s.back_up() }))
         .child(button(p, "restore", "Restore from backup…", Kind::Plain, ready, |s: &mut State, tx| s.choose_restore(tx)));
-    card(p, "device", "Device").children(body).child(reads).child(writes)
+    card(p, "device", "Device").children(body).child(actions)
+}
+
+/// Pick a firmware and channel, see the version for the model, then download and install it.
+/// Every install still goes through the flashing guard and the install sheet.
+fn firmware_card(s: &State, p: Paint) -> El {
+    let idle = s.busy.is_none();
+    let guarded = idle && s.port().is_some() && s.model.is_some() && matches!(s.guard, Some(Ok(_)));
+    let choices = Choice::ALL.map(|choice| {
+        chip(p, format!("fw-{}", choice.name()), choice.name(), s.pick == choice, move |s: &mut State| {
+            if s.busy.is_none() && s.pick != choice {
+                s.pick = choice;
+                s.found = None;
+            }
+        })
+    });
+    let channels = [(Channel::Stable, "Stable"), (Channel::Beta, "Beta (RC, pre-release)")].map(|(channel, label)| {
+        chip(p, format!("channel-{label}"), label, s.channel == channel, move |s: &mut State| {
+            if s.busy.is_none() && s.channel != channel {
+                s.channel = channel;
+                s.found = None;
+            }
+        })
+    });
+    let channel_row = if s.pick == Choice::Stock {
+        text("XTEINK publishes one stock image per model.").font(type_::BODY).color(p.t.text_secondary)
+    } else {
+        row().role("radiogroup").label("Channel").gap(space::S2).children(channels)
+    };
+    let found = s.found.as_ref().filter(|(model, _)| Some(*model) == s.model).map(|(_, found)| found);
+    let line = match (found, s.model) {
+        (_, None) => "Read chip info and choose the model first. Each model has its own file.".to_string(),
+        (None, Some(_)) => "Click Check latest to see the newest version for your model.".to_string(),
+        (Some(Found::Stock(release)), Some(model)) => format!("XTEINK stock {} for the {}.", release.version, model.name()),
+        (Some(Found::Github(release)), Some(_)) => {
+            let kind = if release.prerelease { "pre-release" } else if s.channel == Channel::Beta { "stable; no newer beta" } else { "stable" };
+            format!("{} {} ({kind}), released {}. File: {}", s.pick.name(), release.version, release.date, release.name)
+        }
+    };
+    let actions = row().key("firmware-actions").gap(space::S2)
+        .child(button(p, "check-firmware", "Check latest", Kind::Plain, idle && s.model.is_some(), |s: &mut State, _| s.check_firmware()))
+        .child(button(p, "install-found", "Download and install…", Kind::Primary, guarded && found.is_some(), |s: &mut State, _| s.install_found()))
+        .child(button(p, "install", "Install from file…", Kind::Plain, guarded, |s: &mut State, tx| { s.guided = None; s.choose_firmware(tx) }));
+    card(p, "firmware", "Firmware")
+        .child(labeled(p, "fw-choice", "Firmware", row().role("radiogroup").label("Firmware").gap(space::S2).children(choices)))
+        .child(labeled(p, "fw-channel", "Channel", channel_row))
+        .child(text(line).key("fw-release").w_full().wrap().font(type_::BODY).color(if found.is_some() { p.t.text } else { p.t.text_secondary }).selectable(true))
+        .child(actions)
+}
+
+fn labeled(p: Paint, key: &'static str, label: &'static str, value: El) -> El {
+    row().key(key).w_full().gap(space::S3).center_y()
+        .child(text(label).w(90.0).font(type_::LABEL).color(p.t.text_secondary))
+        .child(value)
+}
+
+fn chip(p: Paint, key: String, label: &'static str, on: bool, pick: impl Fn(&mut State) + 'static) -> El {
+    el().key(key).role("radio").label(label).checked(on).focusable(true).h(28.0).px(space::S3).center().radius(radius::MD)
+        .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
+        .on_press(pick)
+        .child(text(label).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
 }
 
 fn device_facts(s: &State, info: &DeviceInfo, p: Paint) -> Vec<El> {
@@ -597,6 +655,21 @@ type Scene = (&'static str, fn(&mut State));
 /// Headless snapshot states with made-up port and device data.
 pub const SCENES: &[Scene] = &[
     ("detected", |s| demo_device(s)),
+    ("firmware-beta", |s| {
+        demo_device(s);
+        if let Some(info) = &mut s.device {
+            info.chip = "esp32s3".into();
+        }
+        s.model = Some(Model::X4Classic);
+        s.channel = Channel::Beta;
+        s.found = Some((Model::X4Classic, crate::Found::Github(xteink_core::setup::Release {
+            version: "v2.1.0-rc-2".into(),
+            name: "firmware-x4-classic-2.1.0-4eefdc6-RC.bin".into(),
+            url: "https://github.com/uxjulia/CrossInk/releases/download/v2.1.0-rc-2/firmware-x4-classic-2.1.0-4eefdc6-RC.bin".into(),
+            date: "2026-12-17".into(),
+            prerelease: true,
+        })));
+    }),
     ("update-available", |s| {
         demo_device(s);
         s.update = demo_update();

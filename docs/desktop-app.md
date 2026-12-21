@@ -138,9 +138,9 @@ window, with the same checks and the same confirmation sheet. The rules:
   the backup's `.json` file and checks its image. This only moves the flow: every flash write
   still checks the backup against the connected reader's MAC.
 - The firmware step downloads the release file for the model you chose, then opens the install
-  sheet. It needs the flashing guard like **Install firmware…**. Skip it if the reader already
+  sheet. It needs the flashing guard like the Firmware card. Skip it if the reader already
   runs that firmware.
-- CrossPoint does not write its model into its image, so **Install firmware…** refuses a
+- CrossPoint does not write its model into its image, so **Install from file…** refuses a
   CrossPoint file chosen from disk on an X4 Classic or X4 Pro. The guided step accepts it only
   when it downloaded the file from the official CrossPoint release, which names the model in the
   file name (`crosspoint-<version>-x4c.bin`, `-x4pro.bin`). An image that names another model is
@@ -218,8 +218,25 @@ describes.
 
 ## Install firmware (Phase 3)
 
-**Install firmware…** is enabled only when the flashing guard found a verified backup of the
-connected device. Choose an app image such as CrossInk's `firmware-x4-classic-<version>.bin`
+The **Firmware** card, under **Device**, installs firmware:
+
+1. Pick the firmware: **CrossInk**, **CrossPoint** or **XTEINK stock**.
+2. Pick the channel: **Stable** is the project's latest release. **Beta (RC, pre-release)** is
+   the newest release, pre-releases included. When no pre-release is newer than the stable
+   release, Beta shows the stable one and says so. Stock has one image per model and no channel.
+3. Click **Check latest**. The card shows the version, whether it is a pre-release, the release
+   date and the file for your model. It needs the model, so read chip info first. Nothing is
+   downloaded yet.
+4. Click **Download and install…**. The app downloads that file from the project's GitHub
+   release (stock: from XTEINK's server, see below) and opens the install sheet. Nothing is
+   written until you confirm it.
+
+On 2026-12-21, CrossInk Stable gave v2.0.0 and Beta gave v2.1.0-rc-2. CrossPoint gave 2.1.0 on
+both channels. A changed model or choice clears the found release, so a file for one model is
+never installed on another.
+
+**Download and install…** and **Install from file…** are enabled only when the flashing guard
+found a verified backup of the connected device. With **Install from file…**, choose an app image such as CrossInk's `firmware-x4-classic-<version>.bin`
 from its [releases](https://github.com/uxjulia/CrossInk/releases). Do not choose a merged
 full-flash image. The button also needs a chosen model. On an X4 Classic or X4 Pro the image must
 name that model (CrossInk images contain `CrossInk_X4_Classic` or `CrossInk_X4_Pro`), so an
@@ -250,8 +267,9 @@ restore the backup.
 CrossInk, **Restore from backup…** writes the original stock flash back exactly. It needs no
 download.
 
-**Install stock…** installs XTEINK's stock firmware instead. It has the same guard as **Install
-firmware…**: a verified backup of this device and a chosen model.
+**XTEINK stock** in the Firmware card installs XTEINK's stock firmware instead: **Check latest**
+shows the version, and **Download and install…** starts the steps below. It has the same guard:
+a verified backup of this device and a chosen model.
 
 1. The app asks XTEINK's server for the stock image for the chosen model. This is the same
    server that XTEINK's web flasher at <https://xtcloud.xteink.cc/app/firmware-flash> uses
@@ -264,7 +282,7 @@ firmware…**: a verified backup of this device and a chosen model.
 3. The app connects and reads the reader's partition table, without writing. Then it resets
    the reader.
 4. When the table matches the image's, the usual install sheet opens. It says that the image is
-   stock firmware, and after you confirm, the app installs the way **Install firmware…** does.
+   stock firmware, and after you confirm, the app installs the way any firmware install does.
 5. When the table differs, a sheet lists each changed partition and offers three choices.
    Stock firmware keeps its data in fixed partitions, so it must not run on the old table.
    - **Restore backup…** (recommended). The app offers the oldest verified backup of this reader
@@ -317,7 +335,7 @@ leaves download mode.
 
 Stock images do not reliably name their model. Several models use the same build name, and one X4
 Pro build contains X4 Classic text. So the model comes from the request and not from the bytes.
-A stock X4 Classic or X4 Pro file that you choose with **Install firmware…** is refused, because
+A stock X4 Classic or X4 Pro file that you choose with **Install from file…** is refused, because
 it has no CrossInk model name. The unofficial [XTEINK Firmware Archive](https://xtos-archive.notion.site/XTEINK-Firmware-Archive-43462351328781ddaf08e12e766f2def)
 lists more versions, but as encrypted `.xota` OTA packages. The app does not decrypt them.
 
@@ -530,7 +548,7 @@ cargo run -p xteink-desktop -- --scene detected --snap target/detected.png
 cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 ```
 
-Scenes: `detected`, `setup-crossink`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
+Scenes: `detected`, `firmware-beta`, `setup-crossink`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
 `confirm-install`, `confirm-stock`, `stock-mismatch`, `confirm-full-flash`, `confirm-repartition`,
 `pick-model`, `wrong-model`, `sd-card`, `sd-card-stock`, `confirm-stock-dictionary`, `inky-catalog`, `confirm-dictionary`, `wifi`,
 `confirm-settings-restore`, `confirm-wifi`, `update-available`, `update-installed`.

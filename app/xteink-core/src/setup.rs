@@ -4,8 +4,8 @@
 //! already has, with that action's own checks and confirmation sheet, so the flow adds no way
 //! to write to the reader.
 //!
-//! The flow also downloads CrossInk and CrossPoint from their official GitHub releases. Stock
-//! firmware comes from XTEINK's server through [`crate::stock`].
+//! The flow also downloads CrossInk and CrossPoint from their official GitHub releases, from the
+//! stable or the beta channel. Stock firmware comes from XTEINK's server through [`crate::stock`].
 
 use serde::Deserialize;
 
@@ -46,6 +46,16 @@ impl Choice {
             Choice::CrossPoint | Choice::Stock => &[Backup, Firmware, Fonts, Dictionary, SleepImage, Wifi],
         }
     }
+}
+
+/// Which GitHub releases to take from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    /// The project's latest release. GitHub leaves out pre-releases here.
+    Stable,
+    /// The newest release, pre-releases (RC, beta) included. When the newest one is stable,
+    /// this is the same as [`Channel::Stable`].
+    Beta,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +130,9 @@ pub struct Release {
     pub version: String,
     pub name: String,
     pub url: String,
+    /// `YYYY-MM-DD`, from GitHub's publish time.
+    pub date: String,
+    pub prerelease: bool,
 }
 
 fn repo(choice: Choice) -> Option<&'static str> {
@@ -131,8 +144,9 @@ fn repo(choice: Choice) -> Option<&'static str> {
 }
 
 /// Picks the model's file from a release's file names, by each project's naming:
-/// CrossInk `firmware-x4-classic-v2.0.0.bin`, CrossPoint `crosspoint-2.1.0-x4c.bin`. The X4 shares
-/// its build with the X3 in both.
+/// CrossInk `firmware-x4-classic-v2.0.0.bin` (an RC has no `v`: `firmware-x4-classic-2.1.0-4eefdc6-RC.bin`),
+/// CrossPoint `crosspoint-2.1.0-x4c.bin` or `crosspoint-2.1.0rc06-x4c.bin`. The X4 shares its build
+/// with the X3 in both.
 pub fn pick_asset(choice: Choice, model: Model, names: &[String]) -> Option<String> {
     let found = |hit: &dyn Fn(&str) -> bool| names.iter().find(|n| hit(n)).cloned();
     match choice {
@@ -142,7 +156,7 @@ pub fn pick_asset(choice: Choice, model: Model, names: &[String]) -> Option<Stri
                 Model::X4Classic => "x4-classic",
                 Model::X4Pro => "x4-pro",
             };
-            found(&|n| n.starts_with(&format!("firmware-{tag}-v")) && n.ends_with(".bin"))
+            found(&|n| n.starts_with(&format!("firmware-{tag}-")) && n.ends_with(".bin"))
         }
         Choice::CrossPoint => {
             let tag = match model {
@@ -159,6 +173,10 @@ pub fn pick_asset(choice: Choice, model: Model, names: &[String]) -> Option<Stri
 #[derive(Deserialize)]
 struct GitHubRelease {
     tag_name: String,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    prerelease: bool,
     assets: Vec<GitHubAsset>,
 }
 
@@ -169,7 +187,22 @@ struct GitHubAsset {
 }
 
 pub fn parse_release(choice: Choice, model: Model, body: &[u8]) -> Result<Release> {
-    let release: GitHubRelease = serde_json::from_slice(body)?;
+    release_for(choice, model, serde_json::from_slice(body)?)
+}
+
+/// The newest release in GitHub's list (newest first) that has a file for `model`, for the beta
+/// channel. A release without one, such as a build for other readers only, is passed over.
+pub fn parse_newest(choice: Choice, model: Model, body: &[u8]) -> Result<Release> {
+    let releases: Vec<GitHubRelease> = serde_json::from_slice(body)?;
+    let names = |r: &GitHubRelease| r.assets.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+    let release = releases
+        .into_iter()
+        .find(|r| pick_asset(choice, model, &names(r)).is_some())
+        .ok_or_else(|| Error::Refused(format!("No recent {} release has a firmware file for the {}.", choice.name(), model.name())))?;
+    release_for(choice, model, release)
+}
+
+fn release_for(choice: Choice, model: Model, release: GitHubRelease) -> Result<Release> {
     let names: Vec<String> = release.assets.iter().map(|a| a.name.clone()).collect();
     let name = pick_asset(choice, model, &names).ok_or_else(|| {
         Error::Refused(format!("{} {} has no firmware file for the {}.", choice.name(), release.tag_name, model.name()))
@@ -178,17 +211,25 @@ pub fn parse_release(choice: Choice, model: Model, body: &[u8]) -> Result<Releas
     if !url.starts_with("https://github.com/") {
         return Err(Error::Refused(format!("The download link for {name} is not on github.com: {url}")));
     }
-    Ok(Release { version: release.tag_name, name, url })
+    let date = release.published_at.unwrap_or_default().chars().take(10).collect();
+    Ok(Release { version: release.tag_name, name, url, date, prerelease: release.prerelease })
 }
 
-/// The latest release that the project published (GitHub leaves out pre-releases here).
-pub fn latest(choice: Choice, model: Model) -> Result<Release> {
+/// The release on `channel` that has a file for `model`.
+pub fn latest(choice: Choice, model: Model, channel: Channel) -> Result<Release> {
     let repo = repo(choice).ok_or_else(|| Error::Refused("Stock firmware comes from XTEINK's server, not GitHub.".into()))?;
-    let body = ureq::get(&format!("https://api.github.com/repos/{repo}/releases/latest"))
+    let path = match channel {
+        Channel::Stable => "releases/latest",
+        Channel::Beta => "releases?per_page=10",
+    };
+    let body = ureq::get(&format!("https://api.github.com/repos/{repo}/{path}"))
         .call()
-        .and_then(|mut r| r.body_mut().with_config().limit(1 << 20).read_to_vec())
-        .map_err(|e| Error::Network(format!("Cannot ask GitHub for {}'s latest release: {e}", choice.name())))?;
-    parse_release(choice, model, &body)
+        .and_then(|mut r| r.body_mut().with_config().limit(4 << 20).read_to_vec())
+        .map_err(|e| Error::Network(format!("Cannot ask GitHub for {}'s releases: {e}", choice.name())))?;
+    match channel {
+        Channel::Stable => parse_release(choice, model, &body),
+        Channel::Beta => parse_newest(choice, model, &body),
+    }
 }
 
 /// Downloads the release and checks it like a chosen file.
@@ -248,6 +289,9 @@ mod tests {
             .into();
         assert_eq!(pick_asset(Choice::CrossInk, Model::X4Classic, &crossink).as_deref(), Some("firmware-x4-classic-v2.0.0.bin"));
         assert_eq!(pick_asset(Choice::CrossInk, Model::X4, &crossink).as_deref(), Some("firmware-x3-x4-v2.0.0.bin"));
+        let rc: Vec<String> = ["firmware-x3-x4-2.1.0-4eefdc6-RC.bin", "firmware-x4-classic-2.1.0-4eefdc6-RC.bin"].map(String::from).into();
+        assert_eq!(pick_asset(Choice::CrossInk, Model::X4Classic, &rc).as_deref(), Some("firmware-x4-classic-2.1.0-4eefdc6-RC.bin"));
+        assert_eq!(pick_asset(Choice::CrossInk, Model::X4Pro, &rc), None);
         let crosspoint: Vec<String> = ["crosspoint-2.1.0-x3-x4.bin", "crosspoint-2.1.0-x4c.bin", "crosspoint-2.1.0-x4pro.bin", "crosspoint-2.1.0-picco.bin"]
             .map(String::from)
             .into();
@@ -261,6 +305,20 @@ mod tests {
         let image = |model| Firmware { name: "f.bin".into(), chip: "esp32s3", model, sha256: String::new(), image: Vec::new(), full_image: None };
         assert_eq!(with_release_model(image(None), Model::X4Classic).unwrap().model, Some(Model::X4Classic));
         assert!(with_release_model(image(Some(Model::X4Pro)), Model::X4Classic).is_err());
+    }
+
+    #[test]
+    fn beta_takes_the_newest_release_that_has_the_models_file() {
+        // As GitHub lists them, newest first: an RC for other readers only, an RC, then stable.
+        let body = br#"[
+            {"tag_name":"v2.2.0-rc","prerelease":true,"published_at":"2026-12-20T10:00:00Z","assets":[{"name":"firmware-x4-pro-2.2.0-RC.bin","browser_download_url":"https://github.com/a"}]},
+            {"tag_name":"v2.1.0-rc-2","prerelease":true,"published_at":"2026-12-17T23:22:29Z","assets":[{"name":"firmware-x4-classic-2.1.0-4eefdc6-RC.bin","browser_download_url":"https://github.com/b"}]},
+            {"tag_name":"v2.0.0","prerelease":false,"published_at":"2026-11-25T20:38:10Z","assets":[{"name":"firmware-x4-classic-v2.0.0.bin","browser_download_url":"https://github.com/c"}]}
+        ]"#;
+        let beta = parse_newest(Choice::CrossInk, Model::X4Classic, body).unwrap();
+        assert_eq!((beta.version.as_str(), beta.date.as_str(), beta.prerelease), ("v2.1.0-rc-2", "2026-12-17", true));
+        assert_eq!(parse_newest(Choice::CrossInk, Model::X4Pro, body).unwrap().version, "v2.2.0-rc");
+        assert!(parse_newest(Choice::CrossInk, Model::X4, body).is_err());
     }
 
     #[test]

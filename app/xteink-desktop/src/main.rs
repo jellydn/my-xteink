@@ -21,7 +21,7 @@ use xteink_core::device::{Device, DeviceInfo, Model, Progress};
 use xteink_core::firmware::{self, Firmware, TableChoice};
 use xteink_core::ports::{self, Port};
 use xteink_core::sdcard::{self, Install, Kind, Target};
-use xteink_core::setup::{Flow, Step};
+use xteink_core::setup::{self, Channel, Choice, Flow, Step};
 use xteink_core::setup_backup::{CardPlan, SetupBackup};
 use xteink_core::stock;
 use xteink_core::update::{self, Update};
@@ -74,6 +74,11 @@ pub struct State {
     settings_restore: Option<(SettingsBackup, Plan)>,
     /// A Wi-Fi network change waiting for the user to confirm it.
     wifi_change: Option<WifiChange>,
+    /// The Firmware card's choice, channel, and the release found for them and the model it
+    /// was found for. A release is for one model, so a changed model needs a new check.
+    pick: Choice,
+    channel: Channel,
+    found: Option<(Model, Found)>,
     /// The guided setup for the firmware the user picked.
     flow: Option<Flow>,
     /// The step whose guided button started the running action. Only that action moves the
@@ -108,6 +113,12 @@ pub struct Connected {
     host: String,
     status: web::Status,
     networks: Vec<Network>,
+}
+
+#[derive(Clone)]
+pub enum Found {
+    Github(setup::Release),
+    Stock(stock::Release),
 }
 
 pub enum WifiChange {
@@ -146,6 +157,8 @@ enum Event {
     FullFlashed(Result<(), String>),
     /// What was copied to the card, so the guided setup knows which step finished.
     Copied(Kind, Result<String, String>),
+    /// The release that a Check latest found, with the choice, channel and model it was for.
+    Found(Choice, Channel, Model, Result<Found, String>),
     /// A CrossInk or CrossPoint release downloaded from GitHub, ready for the install sheet.
     Official(Result<Firmware, String>),
     /// A new whole-setup backup, with the flash image's file name for the flashing guard.
@@ -201,6 +214,9 @@ impl State {
             web: None,
             settings_restore: None,
             wifi_change: None,
+            pick: Choice::CrossInk,
+            channel: Channel::Stable,
+            found: None,
             flow: None,
             guided: None,
             whole: None,
@@ -426,6 +442,36 @@ impl State {
             Ok(None) => {}
             Err(e) => s.notice = Some(Notice::Error(e.to_string())),
         });
+    }
+
+    /// Reads which version the picked firmware and channel offer for the model. Nothing is
+    /// downloaded yet, so the user sees the version and date before choosing to install.
+    fn check_firmware(&mut self) {
+        let Some(model) = self.model else { return };
+        let (choice, channel) = (self.pick, self.channel);
+        self.found = None;
+        self.spawn_job("Checking for firmware", "", move |_| {
+            let found = match choice {
+                Choice::Stock => stock::latest(model).map(Found::Stock),
+                _ => setup::latest(choice, model, channel).map(Found::Github),
+            };
+            Event::Found(choice, channel, model, found.map_err(|e| e.to_string()))
+        });
+    }
+
+    /// Downloads the found release and opens the usual install sheet, with its guard checks.
+    fn install_found(&mut self) {
+        let (Some((for_model, found)), Some(model)) = (self.found.clone(), self.model) else { return };
+        if for_model != model {
+            return;
+        }
+        self.guided = None;
+        match found {
+            Found::Stock(_) => self.fetch_stock(),
+            Found::Github(release) => self.spawn_job("Downloading firmware from GitHub", "", move |_| {
+                Event::Official(setup::download(&release, model).map_err(|e| e.to_string()))
+            }),
+        }
     }
 
     /// Downloads XTEINK's stock firmware for the selected model and reads the reader's partition
@@ -708,6 +754,12 @@ impl State {
                 self.notice = Some(restored_notice(&done));
             }
             Event::Official(Ok(firmware)) => self.install = Some(firmware),
+            Event::Found(choice, channel, model, Ok(found)) => {
+                // The user may have changed the choice while the check ran.
+                if (choice, channel) == (self.pick, self.channel) {
+                    self.found = Some((model, found));
+                }
+            }
             Event::SetupStarted(Ok((setup, image))) => {
                 // A verified backup of this reader, like Use verified backup.
                 self.finish_step(Step::Backup);
@@ -740,6 +792,7 @@ impl State {
             | Event::Installed(Err(e))
             | Event::Copied(_, Err(e))
             | Event::Official(Err(e))
+            | Event::Found(.., Err(e))
             | Event::SetupStarted(Err(e))
             | Event::SetupSaved(Err(e))
             | Event::SetupOpened(Err(e))
