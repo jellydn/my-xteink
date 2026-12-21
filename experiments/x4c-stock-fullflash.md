@@ -275,8 +275,14 @@ The owner reported:
 ### Findings
 
 - **The restore bar now moves all the time.** The longest gap was 2.6 s, against about 60 s before.
-- **The backup bar still stops near the end.** It stopped at 10.0 MiB for 55 s before the result.
-  The cause is not known.
+- **The backup bar looked stopped at 10.0 MiB for 55 s, but the backup kept running.** Likely
+  cause, not proven: the window was behind the browser, and Rune builds a covered window's view
+  only when it can draw (see docs/desktop-app.md). The script read that stale view. Evidence:
+  - The app always sends a "Verifying on device" update before the result, but the script never
+    logged that label.
+  - At 0.19 MiB/s, the last 6 MiB plus the device MD5 fit the 55 s.
+
+  The next backup test must keep the window visible.
 - **The 14 to 15 MiB segment took 0.5 s** against about 5 s for the others. That is consistent
   with the restore skipping erased (all `0xFF`) regions, but this was not checked.
 - **The file chooser did not show when the button was pressed through the inspect socket.** The
