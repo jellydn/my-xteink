@@ -187,13 +187,19 @@ impl Device {
     /// device-side MD5. The chip stays in the loader afterwards, so the caller can read back what
     /// it wrote before [`Device::finish`] resets it.
     pub fn write_regions(&mut self, regions: &[(u32, &[u8])], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+        // The loader erases a whole segment before it takes any data, and espflash reports
+        // nothing meanwhile: one 16 MiB segment showed no progress for about 60 s. Segments of
+        // 1 MiB keep the erase short, so progress moves every few seconds.
+        const SEGMENT: usize = 1 << 20;
         let segments: Vec<Segment> = regions
             .iter()
-            .map(|&(addr, data)| {
-                let mut data = data.to_vec();
-                // The loader writes whole words.
-                data.resize(data.len().next_multiple_of(4), 0xFF);
-                Segment { addr, data: data.into() }
+            .flat_map(|&(addr, data)| {
+                data.chunks(SEGMENT).enumerate().map(move |(i, piece)| {
+                    let mut piece = piece.to_vec();
+                    // The loader writes whole words.
+                    piece.resize(piece.len().next_multiple_of(4), 0xFF);
+                    Segment { addr: addr + (i * SEGMENT) as u32, data: piece.into() }
+                })
             })
             .collect();
         let lens: Vec<u64> = segments.iter().map(|s| s.data.len() as u64).collect();
