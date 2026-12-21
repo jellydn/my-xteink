@@ -13,10 +13,9 @@ and Install firmware (CrossInk RC-2) all worked; see the
 [install record](../experiments/x4c-crossink-rc2-install.md). On the same reader, Restore from
 backup and Full flash to stock also worked; see the [round trip](../experiments/x4c-stock-roundtrip.md)
 and the [full flash](../experiments/x4c-stock-fullflash.md). The SD-card font, dictionary and
-sleep image installs worked in the CrossInk layout on 2026-12-21; see the
-[SD-card record](../experiments/x4c-sd-card-installs.md). **The stock SD layout, the guided setup
-and the whole-setup backup are not yet tested on a reader, and nothing is tested on an X4 or X4
-Pro.** Record the date and result of
+sleep image installs worked in both the CrossInk and the stock layout on 2026-12-21; see the
+[SD-card record](../experiments/x4c-sd-card-installs.md). **The guided setup and the whole-setup
+backup are not yet tested on a reader, and nothing is tested on an X4 or X4 Pro.** Record the date and result of
 each first run in `experiments/`.
 
 ## Build and run

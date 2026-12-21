@@ -1,18 +1,20 @@
-# X4 Classic: SD-card installs (CrossInk layout)
+# X4 Classic: SD-card installs (CrossInk and stock layouts)
 
-Date: 2026-12-21. Result: **the font, dictionary and sleep image installs all work on a reader.**
-The desktop app copied each one to the card through its confirmation sheet, then read it back.
-The owner confirmed all three on the reader. The stock layout is **not** tested: the reader ran
-CrossInk.
+Date: 2026-12-21. Result: **the font, dictionary and sleep image installs work on a reader in
+both layouts.** The desktop app copied each one to the card through its confirmation sheet, then
+read it back, and the owner confirmed all three on the reader. The CrossInk layout was tested
+first. Then the app backed up the reader, flashed stock, tested the stock layout, and restored
+CrossInk from that backup.
 
 ## Device and software
 
 | Item | Value | Source |
 | --- | --- | --- |
 | Model | XTEINK X4 Classic | Owner |
-| Firmware | CrossInk (version not read in this test) | Owner |
+| Firmware | CrossInk (version not read in this test); stock Licorice `20261124-X4CLA-PROD` for the stock part | Owner, downloaded file name |
 | Reader mode | File Transfer > USB Drive; card mounted as `/Volumes/X4C`, FAT32, 15.6 GB | `diskutil` |
-| App | `desktop-app-setup` at `fd10fa1`, debug build | `git log` |
+| Stock mode | USB Mode; card mounted as `/Volumes/X4C` | Owner, Finder |
+| App | `desktop-app-setup` at `fd10fa1` (CrossInk part) and `43f8949` (stock part), debug build | `git log` |
 | Host | macOS on Apple silicon (runner acx-mac) | |
 
 ## Test files
@@ -35,6 +37,23 @@ CrossInk.
 | Sleep image sheet | 8-bit 480×800 BMP to `.sleep/xteink-test.bmp` | As expected, 385078 bytes | Pass |
 | Sleep image on reader | Shown with Wallpaper = Custom | Shown | Pass |
 | AppleDouble files | No `._*` beside the new files | None | Pass |
+
+## Stock part
+
+| Step | Expected | Seen | Result |
+| --- | --- | --- | --- |
+| Back up full flash (CrossInk state) | Verified backup | `x4-<mac>-1797851120`, 16 MiB, verified | Pass |
+| Install stock… | Mismatch sheet, then Full flash | Mismatch sheet offered Full flash…; its sheet named the new backup; write and device MD5 passed | Pass |
+| Stock boots | Home screen | Booted (owner) | Pass |
+| Font sheet | 4 `SourceSerif4-*.ttf` flat in `fonts/`, nothing replaced | As expected; files byte-identical | Pass |
+| Dictionary sheet | `wikdict-da-en.zip` unchanged in `dictionaries/` | As expected, 124539 bytes | Pass |
+| Wallpaper sheet | 24-bit 480×800 BMP in `wallpaper/` | As expected, 1152054 bytes, no palette | Pass |
+| On the reader | Font, dictionary and wallpaper usable | "Font, dictionary and wallpaper work on stock." (owner) | Pass |
+| Restore from backup | CrossInk back, device MD5 | Sheet MACs matched; restore written and verified | Pass |
+
+Not recorded: whether the dictionary list also showed the `dictionaries/wikdict-da-en` folder
+that the CrossInk part left. The stock test files stay on the card after the restore; CrossInk
+does not list flat files in `fonts/` or ZIPs in `dictionaries/`.
 
 ## Problems found
 
