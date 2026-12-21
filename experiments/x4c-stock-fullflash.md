@@ -160,7 +160,7 @@ At 11:53 PM the About screen showed **Version XT Licorice 20261218**. The owner 
 
 - Step 1 backup `x4-<MAC>-1797780609`: CrossInk RC-2 in app1, the reader's state before this test.
   A restore needs the reader in ROM download mode (see above).
-- No backup holds stock firmware yet.
+- Backup `x4-<MAC>-1797837379` (2026-12-21, verified) holds stock Licorice 20261218.
 - All backups are on the owner's Mac under `~/Library/Application Support/xteink-desktop/backups/`.
   Do not publish them: they contain Wi-Fi credentials and settings.
 
@@ -187,3 +187,100 @@ to about 0.5 s.
   the reader was in) is not known.
 - The owner pressed **Read chip info** while it was connected: esp32s3 v0.2, 16 MiB flash. The
   MAC matched the verified step 1 backup.
+
+## Restore shows progress during the erase
+
+Date: 2026-12-21. Device: X4 Classic, esp32s3 v0.2, 16 MiB flash, running stock XT Licorice
+20261218 (USB `303A:1001`). Result: **pass. The bar now moves through the whole restore**, and
+CrossInk 2.1.0 RC-2 boots with its settings.
+
+Done with the desktop app on macOS (runner acx-mac), branch `desktop-app-phase5` at `56e87ae`. That
+commit writes in 1 MiB segments, so each erase is short. Before, the loader erased all 16 MiB
+first, and the bar did not move for about 60 s. The app was driven through its inspect socket. A
+script read the app's status text every 0.5 s and logged each change, so times are exact to about
+0.5 s. The owner checked the reader.
+
+1. **Read chip info**, choose X4 Classic, **Back up full flash** (read only).
+2. **Restore from backup…** with the CrossInk RC-2 backup `x4-<MAC>-1797780609`, check the sheet,
+   confirm **Erase and restore**.
+3. The owner checks that CrossInk RC-2 boots with its settings.
+
+| Step | Time | Result |
+| --- | --- | --- |
+| 1. Backup of stock 20261218 | 1 min 47 s (15:14:50 to 15:16:37) | Pass: "Backup saved and verified", `x4-<MAC>-1797837379`. SHA-256 `e26df833…7f42` matches its manifest. |
+| 2. Restore of `-1797780609` | 72 s (15:21:07.7 to 15:22:19.8) | Pass: "Restore written and verified. The reader restarts now." 114 progress updates, longest gap 2.6 s. |
+| 3. Boot check | — | Pass: CrossInk 2.1.0 RC-2 boots with the same three recent books and the saved Wi-Fi networks. |
+
+### Step 1: backup, pass
+
+Read chip info found esp32s3 v0.2 with 16 MiB. After X4 Classic was chosen, the backup read about
+0.25 MiB per second up to 10.0 MiB (15:15:42). Then the bar stopped for 55 s until "Backup saved
+and verified" (15:16:37). The guard changed from `x4-<MAC>-1797780609` to the new
+`x4-<MAC>-1797837379`. This backup holds stock Licorice 20261218.
+
+![Backup done, MAC redacted](x4c-restore-progress-backup.png)
+
+### Step 2: restore, pass
+
+The sheet "Erase and restore the reader?" said:
+
+> This erases all 16.0 MiB of flash on /dev/cu.usbmodem2101 and writes x4-<MAC>-1797780609.bin
+> back.
+>
+> Backup from device <MAC>.
+> Connected device: not read yet; checked before writing.
+>
+> The app checks the image SHA-256 and the device MAC before writing, and the device MD5 after.
+
+![Restore sheet, body redacted because it holds the MAC](x4c-restore-progress-sheet.png)
+
+Progress from the log, one line per segment. Between these lines the bar moved about every 0.5 s,
+by 0.1 to 0.2 MiB.
+
+| Time | Since confirm | Status |
+| --- | --- | --- |
+| 15:21:07.7 | 0.0 s | Restoring backup: starting… |
+| 15:21:09.2 | 1.5 s | Writing 0.1 MiB of 16.0 MiB |
+| 15:21:12.9 | 5.2 s | Verifying on device 1.0 MiB of 16.0 MiB |
+| 15:21:17.5 | 9.8 s | Verifying on device 2.0 MiB |
+| 15:21:22.7 | 15.0 s | Verifying on device 3.0 MiB |
+| 15:21:27.4 | 19.7 s | Verifying on device 4.0 MiB |
+| 15:21:32.6 | 24.9 s | Verifying on device 5.0 MiB |
+| 15:21:37.3 | 29.6 s | Verifying on device 6.0 MiB |
+| 15:21:40.9 | 33.2 s | Verifying on device 7.0 MiB |
+| 15:21:44.0 | 36.3 s | Verifying on device 8.0 MiB |
+| 15:21:48.7 | 41.0 s | Verifying on device 9.0 MiB |
+| 15:21:53.9 | 46.2 s | Verifying on device 10.0 MiB |
+| 15:21:58.5 | 50.8 s | Verifying on device 11.0 MiB |
+| 15:22:03.7 | 56.0 s | Verifying on device 12.0 MiB |
+| 15:22:08.4 | 60.7 s | Verifying on device 13.0 MiB |
+| 15:22:13.6 | 65.9 s | Verifying on device 14.0 MiB |
+| 15:22:14.1 | 66.4 s | Verifying on device 15.0 MiB |
+| 15:22:17.2 | 69.5 s | Verifying on device 16.0 MiB |
+| 15:22:19.8 | 72.1 s | Restore written and verified. The reader restarts now. |
+
+The longest gaps were 2.6 s (verify of the last segment to the result), 2.6 s (verify of
+15.0 MiB) and 2.1 s (7.5 MiB to the verify of 8.0 MiB). The status shows no separate "Erasing"
+step: each segment's erase is inside its "Writing" updates. The whole restore took 72 s; the
+2026-12-20 restore took 127 s, of which about 60 s showed no progress.
+
+![Restore done, no device identifiers shown](x4c-restore-progress-result.png)
+
+### Step 3: boot check, pass
+
+The owner reported:
+
+> CrossInk 2.1.0 RC-2 boots, same three recent books and my Wi-Fi networks are there
+
+### Findings
+
+- **The restore bar now moves all the time.** The longest gap was 2.6 s, against about 60 s before.
+- **The backup bar still stops near the end.** It stopped at 10.0 MiB for 55 s before the result.
+  The cause is not known.
+- **The 14 to 15 MiB segment took 0.5 s** against about 5 s for the others. That is consistent
+  with the restore skipping erased (all `0xFF`) regions, but this was not checked.
+- **The file chooser did not show when the button was pressed through the inspect socket.** The
+  window was on another workspace (Dinky) and behind a browser, so it was moved to the owner's
+  workspace. The first panel never appeared, and a second press said "a file dialog is already
+  open". After the app restarted, the manifest path was sent with rune's `file-dialog` input
+  event, as in the 2026-12-20 restore. The confirmation sheet was not bypassed.
