@@ -2347,6 +2347,7 @@ name = "xteink-desktop"
 version = "0.1.0"
 dependencies = [
  "rune",
+ "serde_json",
  "xteink-core",
 ]
 

@@ -1,5 +1,5 @@
 //! XTEINK X4 desktop app: find the reader, read its chip info, back up and restore its flash,
-//! and install firmware.
+//! install firmware, and reach CrossInk over Wi-Fi for its networks and settings.
 //!
 //! Device work blocks for minutes, so it runs on a worker thread that sends [`Event`]s back;
 //! `poll` applies them on the UI thread.
@@ -11,7 +11,7 @@ mod view;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use rune::{App, AppSpec, FileDialogOptions, Tx, WakeKey, Waker};
+use rune::{App, AppSpec, FileDialogOptions, TextEdit, Tx, WakeKey, Waker};
 use xteink_core::backup::{self, Backup};
 use xteink_core::catalog::{self, Collection, Package};
 use xteink_core::device::{Device, DeviceInfo, Model, Progress};
@@ -19,6 +19,7 @@ use xteink_core::firmware::{self, Firmware, TableChoice};
 use xteink_core::ports::{self, Port};
 use xteink_core::sdcard::{self, Install, Kind};
 use xteink_core::stock;
+use xteink_core::web::{self, Network, Plan, Reader, Restored, SettingsBackup};
 
 pub struct State {
     library: PathBuf,
@@ -48,6 +49,16 @@ pub struct State {
     sd_install: Option<Install>,
     /// The open Inky catalog sheet.
     catalog: Option<Catalog>,
+    /// The reader's address for CrossInk's web API, and the Wi-Fi form.
+    host: TextEdit,
+    ssid: TextEdit,
+    password: TextEdit,
+    /// What the reader's web server said last: its status and saved networks.
+    web: Option<(web::Status, Vec<Network>)>,
+    /// A settings restore and what it would change, waiting for the user to confirm it.
+    settings_restore: Option<(SettingsBackup, Plan)>,
+    /// A Wi-Fi network change waiting for the user to confirm it.
+    wifi_change: Option<WifiChange>,
     notice: Option<Notice>,
     events: Receiver<Event>,
     sender: Sender<Event>,
@@ -60,6 +71,12 @@ pub struct Catalog {
     collection: Collection,
     /// `None` while the list loads.
     packages: Option<Result<Vec<Package>, String>>,
+}
+
+pub enum WifiChange {
+    /// `None` keeps the password the reader has for an existing network.
+    Save { ssid: String, password: Option<String>, index: Option<u32> },
+    Delete { ssid: String, index: u32 },
 }
 
 struct Busy {
@@ -88,6 +105,12 @@ enum Event {
     Stock(Result<(Firmware, Option<stock::Mismatch>), String>),
     /// The folder a catalog package was unpacked into.
     Downloaded(Collection, Result<PathBuf, String>),
+    /// The reader's web status and saved networks, read again after every Wi-Fi change.
+    Web(Result<(web::Status, Vec<Network>), String>),
+    SettingsSaved(Result<PathBuf, String>),
+    /// A settings backup and the changes it would make, ready for the confirmation sheet.
+    SettingsPlanned(Result<(SettingsBackup, Plan), String>),
+    SettingsRestored(Result<Restored, String>),
 }
 
 impl State {
@@ -109,6 +132,12 @@ impl State {
             card: None,
             sd_install: None,
             catalog: None,
+            host: TextEdit::new(web::DEFAULT_HOST),
+            ssid: TextEdit::default(),
+            password: TextEdit::default().secure(),
+            web: None,
+            settings_restore: None,
+            wifi_change: None,
             notice: None,
             events,
             sender,
@@ -363,6 +392,85 @@ impl State {
         });
     }
 
+    /// Runs a job against the reader's web server at the address in the form.
+    fn spawn_web(&mut self, what: &'static str, job: impl FnOnce(Reader, PathBuf) -> Event + Send + 'static) {
+        match Reader::new(&self.host.text) {
+            Ok(reader) => {
+                let library = self.library.clone();
+                self.spawn_job(what, move |_| job(reader, library));
+            }
+            Err(e) => self.notice = Some(Notice::Error(e.to_string())),
+        }
+    }
+
+    fn connect_web(&mut self) {
+        self.spawn_web("Connecting to the reader over Wi-Fi", |reader, _| Event::Web(read_web(&reader)));
+    }
+
+    fn back_up_settings(&mut self) {
+        self.spawn_web("Backing up settings", |reader, library| {
+            let result = SettingsBackup::take(&reader).and_then(|backup| backup.save(&library));
+            Event::SettingsSaved(result.map_err(|e| e.to_string()))
+        });
+    }
+
+    /// Opens a settings backup and compares it with the reader. Nothing is written until the
+    /// user confirms the sheet that shows the changes.
+    fn choose_settings_restore(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: "Choose a settings backup".into(),
+            directory: Some(self.library.join("settings")),
+            ..Default::default()
+        }
+        .filter("Settings backup", &["json"]);
+        tx.open_file(options, |s: &mut State, answer, _| match answer {
+            Ok(Some(path)) => s.spawn_web("Comparing settings", move |reader, _| {
+                let planned = SettingsBackup::load(&path)
+                    .and_then(|backup| Ok((web::plan_restore(&backup.settings, &reader.settings()?), backup)))
+                    .map(|(plan, backup)| (backup, plan));
+                Event::SettingsPlanned(planned.map_err(|e| e.to_string()))
+            }),
+            Ok(None) => {}
+            Err(e) => s.notice = Some(Notice::Error(e.to_string())),
+        });
+    }
+
+    /// Called only from the settings restore sheet's button.
+    fn settings_restore_confirmed(&mut self) {
+        let Some((backup, _)) = self.settings_restore.take() else { return };
+        self.spawn_web("Restoring settings", move |reader, _| {
+            Event::SettingsRestored(web::restore(&reader, &backup).map_err(|e| e.to_string()))
+        });
+    }
+
+    /// Fills the confirmation for the network in the form. A name the reader already has is an
+    /// update, and an empty password field then keeps the saved password.
+    fn ask_save_network(&mut self) {
+        let ssid = self.ssid.text.trim().to_string();
+        if ssid.is_empty() {
+            self.notice = Some(Notice::Error("Type the network name first.".into()));
+            return;
+        }
+        let index = self.web.as_ref().and_then(|(_, nets)| nets.iter().find(|n| n.ssid == ssid)).map(|n| n.index);
+        let typed = self.password.text.clone();
+        let password = if typed.is_empty() && index.is_some() { None } else { Some(typed) };
+        self.wifi_change = Some(WifiChange::Save { ssid, password, index });
+    }
+
+    /// Called only from the Wi-Fi sheet's button.
+    fn wifi_change_confirmed(&mut self) {
+        let Some(change) = self.wifi_change.take() else { return };
+        self.ssid.text.clear();
+        self.password.text.clear();
+        self.spawn_web("Changing the reader's Wi-Fi networks", move |reader, _| {
+            let written = match &change {
+                WifiChange::Save { ssid, password, index } => reader.save_network(ssid, password.as_deref(), *index),
+                WifiChange::Delete { index, .. } => reader.delete_network(*index),
+            };
+            Event::Web(written.map_err(|e| e.to_string()).and_then(|()| read_web(&reader)))
+        });
+    }
+
     fn apply(&mut self, event: Event) {
         if let Event::Progress(p) = event {
             if let Some(busy) = &mut self.busy {
@@ -416,6 +524,15 @@ impl State {
                     "XTEINK's full image written and verified. Restart the reader if it does not restart; it starts stock firmware as from the factory. To go back, restore your backup.".into(),
                 ));
             }
+            Event::Web(Ok(read)) => self.web = Some(read),
+            Event::SettingsSaved(Ok(path)) => {
+                self.notice = Some(Notice::Ok(format!(
+                    "Settings saved: {}. Wi-Fi passwords are not in it; the reader never sends them.",
+                    path.display()
+                )));
+            }
+            Event::SettingsPlanned(Ok(planned)) => self.settings_restore = Some(planned),
+            Event::SettingsRestored(Ok(done)) => self.notice = Some(restored_notice(&done)),
             Event::Copied(Ok(line)) => {
                 self.notice = Some(Notice::Ok(format!("{line} Eject the drive, then restart the reader so it finds the new files.")));
             }
@@ -425,12 +542,33 @@ impl State {
             | Event::Installed(Err(e))
             | Event::Copied(Err(e))
             | Event::Downloaded(_, Err(e))
+            | Event::Web(Err(e))
+            | Event::SettingsSaved(Err(e))
+            | Event::SettingsPlanned(Err(e))
+            | Event::SettingsRestored(Err(e))
             | Event::Stock(Err(e))
             | Event::FullFlashed(Err(e)) => {
                 self.notice = Some(Notice::Error(e));
             }
         }
     }
+}
+
+fn read_web(reader: &Reader) -> Result<(web::Status, Vec<Network>), String> {
+    Ok((reader.status().map_err(|e| e.to_string())?, reader.networks().map_err(|e| e.to_string())?))
+}
+
+fn restored_notice(done: &Restored) -> Notice {
+    let mut lines = vec![format!("{} setting(s) written and read back.", done.written)];
+    if !done.differ.is_empty() {
+        lines.push(format!("Still different on the reader: {}.", done.differ.join(", ")));
+    }
+    lines.extend(done.skipped.iter().map(|why| format!("Not restored: {why}.")));
+    if !done.missing_networks.is_empty() {
+        lines.push(format!("Add these networks again with their passwords: {}.", done.missing_networks.join(", ")));
+    }
+    let line = lines.join(" ");
+    if done.differ.is_empty() { Notice::Ok(line) } else { Notice::Error(line) }
 }
 
 fn read_info(port: &Port, library: &std::path::Path) -> xteink_core::Result<(DeviceInfo, Result<String, String>)> {
