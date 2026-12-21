@@ -17,7 +17,7 @@ use xteink_core::catalog::{self, Collection, Package};
 use xteink_core::device::{Device, DeviceInfo, Model, Progress};
 use xteink_core::firmware::{self, Firmware, TableChoice};
 use xteink_core::ports::{self, Port};
-use xteink_core::sdcard::{self, Install, Kind};
+use xteink_core::sdcard::{self, Install, Kind, Target};
 use xteink_core::stock;
 use xteink_core::web::{self, Network, Plan, Reader, Restored, SettingsBackup};
 
@@ -45,6 +45,9 @@ pub struct State {
     full_flash: Option<Firmware>,
     /// The reader's SD card as a folder on this computer.
     card: Option<PathBuf>,
+    /// The firmware that reads the card, which decides folders and formats. Guessed from the
+    /// card's folders; the user can change it, and must choose when the guess fails.
+    card_target: Option<Target>,
     /// A font, dictionary or sleep image copy that waits for the user to confirm it.
     sd_install: Option<Install>,
     /// The open Inky catalog sheet.
@@ -133,6 +136,7 @@ impl State {
             repartition: None,
             full_flash: None,
             card: None,
+            card_target: None,
             sd_install: None,
             catalog: None,
             host: TextEdit::new(web::DEFAULT_HOST),
@@ -238,7 +242,10 @@ impl State {
         };
         tx.open_folder(options, |s: &mut State, answer, _| match answer {
             Ok(Some(path)) => match sdcard::check_card(&path) {
-                Ok(()) => s.card = Some(path),
+                Ok(()) => {
+                    s.card_target = sdcard::detect_target(&path);
+                    s.card = Some(path);
+                }
                 Err(e) => s.notice = Some(Notice::Error(e.to_string())),
             },
             Ok(None) => {}
@@ -249,18 +256,21 @@ impl State {
     /// Asks for the source, plans the install, and opens the confirmation sheet. Nothing is
     /// written to the card until the user confirms.
     fn choose_sd_source(&mut self, kind: Kind, tx: &mut Tx) {
-        let (title, folder) = match kind {
-            Kind::Font => ("Choose one font family folder", true),
-            Kind::Dictionary => ("Choose a StarDict dictionary folder", true),
-            Kind::SleepImage => ("Choose a sleep image", false),
+        let Some(target) = self.card_target else { return };
+        // Stock imports a dictionary from the StarDict ZIP as downloaded, not from a folder.
+        let (title, folder) = match (kind, target) {
+            (Kind::Font, _) => ("Choose one font family folder", true),
+            (Kind::Dictionary, Target::CrossInk) => ("Choose a StarDict dictionary folder", true),
+            (Kind::Dictionary, Target::Stock) => ("Choose a StarDict dictionary ZIP", false),
+            (Kind::SleepImage, _) => ("Choose a sleep image", false),
         };
         let options = FileDialogOptions { title: title.into(), ..Default::default() };
         let on_answer = move |s: &mut State, answer: rune::FileDialogResult, _: &mut Tx| {
             let (Ok(Some(source)), Some(card)) = (answer, s.card.clone()) else { return };
             let planned = match kind {
-                Kind::Font => sdcard::plan_font(&card, &source, s.model),
-                Kind::Dictionary => sdcard::plan_dictionary(&card, &source),
-                Kind::SleepImage => sdcard::plan_sleep_image(&card, &source),
+                Kind::Font => sdcard::plan_font(&card, &source, s.model, target),
+                Kind::Dictionary => sdcard::plan_dictionary(&card, &source, target),
+                Kind::SleepImage => sdcard::plan_sleep_image(&card, &source, target),
             };
             match planned {
                 Ok(plan) => s.sd_install = Some(plan),
@@ -269,6 +279,8 @@ impl State {
         };
         if folder {
             tx.open_folder(options, on_answer);
+        } else if kind == Kind::Dictionary {
+            tx.open_file(options.filter("StarDict ZIP", &["zip"]), on_answer);
         } else {
             tx.open_file(options.filter("Image", &["png", "jpg", "jpeg"]), on_answer);
         }
@@ -518,8 +530,9 @@ impl State {
             Event::Downloaded(collection, Ok(folder)) => {
                 let Some(card) = self.card.clone() else { return };
                 let planned = match collection.kind() {
-                    Kind::Dictionary => sdcard::plan_dictionary(&card, &folder),
-                    _ => sdcard::plan_font(&card, &folder, self.model),
+                    // Inky's packages are CrossInk formats; the card shows Inky only for CrossInk.
+                    Kind::Dictionary => sdcard::plan_dictionary(&card, &folder, Target::CrossInk),
+                    _ => sdcard::plan_font(&card, &folder, self.model, Target::CrossInk),
                 };
                 match planned {
                     Ok(plan) => self.sd_install = Some(plan),

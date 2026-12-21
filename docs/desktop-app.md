@@ -246,6 +246,42 @@ Rules come from CrossInk's [SD Card Fonts](https://github.com/uxjulia/CrossInk/b
 [Dictionary](https://github.com/uxjulia/CrossInk/blob/main/docs/dictionary.md) and
 [Sleep Screen](https://github.com/uxjulia/CrossInk/blob/main/docs/user-guide.md#37-sleep-screen) docs.
 
+### On stock firmware
+
+After you choose the card, the app sets **Firmware** from the folders on it: `/.crosspoint`
+means CrossInk or CrossPoint, `/XTData` or `/XTCache` means XTEINK stock. When the card has
+both or neither, choose it yourself. The add buttons stay off until a firmware is chosen. On
+stock, connect the reader in **USB Mode**.
+
+Stock reads other folders and formats:
+
+| Item | CrossInk / CrossPoint | XTEINK stock (Licorice) |
+| --- | --- | --- |
+| Font | Family folder in `/.fonts/<Family>/`; `.cpfont`, or `.ttf`/`.otf` on S3 models | `.ttf`, `.otf` or `.ttc` files side by side in `/fonts/`. X4 Classic and X4 Pro only: the X4's stock firmware reads only XTEINK's `.bin` fonts. `.cpfont` packs are refused |
+| Dictionary | Unzipped StarDict folder | **The StarDict ZIP as downloaded**, in `/dictionaries/`. The app checks that it holds a StarDict `.ifo` and a `.dict` or `.dict.dz`, and copies it unchanged |
+| Sleep image | 8-bit BMP in `/.sleep/` | 24-bit 480×800 BMP in `/wallpaper/` |
+| Inky catalog | Yes | Off: its packages are CrossInk formats |
+
+After the copy, eject the drive and exit USB mode. Then, on the reader:
+
+- **Font:** choose it in the font settings.
+- **Dictionary:** in the dictionary settings, open **Current dictionary**, tap the ZIP and wait
+  for the import, then turn on lookup. Stock's own guide points to
+  <https://wikdict.com/page/download>: choose **StarDict**, a language pair, and download
+  the ZIP.
+- **Wallpaper:** open the wallpapers and tap the picture to use it as the lock screen.
+
+On stock, the app never deletes files from these shared folders. It replaces only a file with
+the same name.
+
+XTEINK puts the full stock manual only in its phone app. The folder names, the formats and the
+steps above come from the strings in XTEINK's Licorice 20261124 image for the X4 Classic, such
+as "Put .ttf files in the fonts folder on the SD card", "Copy the original ZIP to dictionaries/
+at the USB disk root. Do not unzip it." and "Put pictures in the wallpaper or Pushed Images
+folder on the TF card. JPG, PNG and BMP". The 24-bit BMP choice follows community guides,
+which report that stock ignores low-bit BMPs. **None of this is tested on a reader yet**, and
+Licorice 20261218 may differ.
+
 ## Wi-Fi and settings over Wi-Fi (Phase 5)
 
 The **Wi-Fi and settings (CrossInk)** card talks to CrossInk's web server, not to the USB port.
@@ -352,7 +388,7 @@ cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 
 Scenes: `detected`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
 `confirm-install`, `confirm-stock`, `stock-mismatch`, `confirm-full-flash`, `confirm-repartition`,
-`pick-model`, `wrong-model`, `sd-card`, `inky-catalog`, `confirm-dictionary`, `wifi`,
+`pick-model`, `wrong-model`, `sd-card`, `sd-card-stock`, `confirm-stock-dictionary`, `inky-catalog`, `confirm-dictionary`, `wifi`,
 `confirm-settings-restore`, `confirm-wifi`.
 
 To test the port list as a device is plugged in and unplugged, keep the window visible on an

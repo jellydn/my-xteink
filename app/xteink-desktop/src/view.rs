@@ -8,6 +8,7 @@ use xteink_core::backup::Backup;
 use xteink_core::device::{DeviceInfo, Model, Step};
 use xteink_core::firmware::Firmware;
 use xteink_core::ports::Port;
+use xteink_core::sdcard::Target;
 use xteink_core::web::{Plan, SettingsBackup};
 
 use crate::{Notice, State, WifiChange};
@@ -147,19 +148,41 @@ fn sd_card(s: &State, p: Paint) -> El {
     use xteink_core::sdcard::Kind as Sd;
     let line = match &s.card {
         Some(card) => fact(p, "card-path", "SD card", &card.display().to_string()),
-        None => text("On the reader, open File Transfer > USB Drive and connect it, or put its SD card in a card reader. Then choose the drive.")
+        None => text("Connect the reader in USB mode (CrossInk: File Transfer > USB Drive; stock: USB Mode), or put its SD card in a card reader. Then choose the drive.")
             .key("card-hint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary),
     };
-    let ready = s.card.is_some() && s.busy.is_none();
+    let ready = s.card.is_some() && s.card_target.is_some() && s.busy.is_none();
+    let stock = s.card_target == Some(Target::Stock);
+    let choices = Target::ALL.map(|target| {
+        let on = s.card_target == Some(target);
+        el().key(format!("target-{}", target.name())).role("radio").label(target.name()).checked(on)
+            .focusable(s.card.is_some()).h(28.0).px(space::S3).center().radius(radius::MD)
+            .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
+            .on_press(move |s: &mut State| if s.card.is_some() { s.card_target = Some(target) })
+            .child(text(target.name()).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
+    });
+    let firmware = row().key("card-target").w_full().gap(space::S3).center_y()
+        .child(text("Firmware").w(90.0).font(type_::LABEL).color(p.t.text_secondary))
+        .child(row().role("radiogroup").label("Firmware on the reader").gap(space::S2).children(choices));
+    let target_hint = match s.card_target {
+        _ if s.card.is_none() => None,
+        None => Some(("The card has folders from both firmwares, or from neither. Choose the firmware the reader runs now.", p.t.text)),
+        Some(Target::Stock) => Some(("Stock reads .ttf/.otf fonts from fonts/, StarDict ZIPs from dictionaries/ and wallpapers from wallpaper/.", p.t.text_secondary)),
+        Some(Target::CrossInk) => None,
+    };
     let actions = row().key("sd-actions").gap(space::S2)
         .child(button(p, "choose-card", "Choose SD card…", Kind::Plain, s.busy.is_none(), |s: &mut State, tx| s.choose_card(tx)))
         .child(button(p, "add-font", "Add font…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::Font, tx)))
         .child(button(p, "add-dictionary", "Add dictionary…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::Dictionary, tx)))
         .child(button(p, "add-sleep", "Add sleep image…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::SleepImage, tx)));
     let inky = row().key("sd-inky").gap(space::S2).center_y()
-        .child(button(p, "inky-catalog", "Download from Inky…", Kind::Plain, ready, |s: &mut State, _| s.open_catalog(Collection::ReaderFonts)))
-        .child(text("Fonts and dictionaries from CrossInk's Inky site").font(type_::LABEL).color(p.t.text_secondary));
-    card(p, "sd", "SD card: fonts, dictionaries, sleep images").child(line).child(actions).child(inky)
+        .child(button(p, "inky-catalog", "Download from Inky…", Kind::Plain, ready && !stock, |s: &mut State, _| s.open_catalog(Collection::ReaderFonts)))
+        .child(text(if stock { "Inky's packages are CrossInk formats, not for stock" } else { "Fonts and dictionaries from CrossInk's Inky site" })
+            .font(type_::LABEL).color(p.t.text_secondary));
+    card(p, "sd", "SD card: fonts, dictionaries, sleep images").child(line)
+        .children(s.card.is_some().then_some(firmware))
+        .children(target_hint.map(|(hint, color)| text(hint).key("target-hint").w_full().wrap().font(type_::LABEL).color(color)))
+        .child(actions).child(inky)
 }
 
 /// Inky's packages in three tabs. A click downloads to a temporary folder; the copy sheet
@@ -211,20 +234,27 @@ fn catalog_sheet(s: &State, open: &crate::Catalog, p: Paint) -> El {
 fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
     use xteink_core::sdcard::Kind as Sd;
     let card = s.card.as_ref().map_or_else(|| "no card".to_string(), |c| c.display().to_string());
-    let what = match plan.kind {
-        Sd::Font => "font family",
-        Sd::Dictionary => "dictionary",
-        Sd::SleepImage => "sleep image (480×800 grayscale BMP)",
+    let stock = s.card_target == Some(Target::Stock);
+    let what = match (plan.kind, stock) {
+        (Sd::Font, _) => "font family",
+        (Sd::Dictionary, false) => "dictionary",
+        (Sd::Dictionary, true) => "StarDict dictionary ZIP, unchanged,",
+        (Sd::SleepImage, false) => "sleep image (480×800 grayscale BMP)",
+        (Sd::SleepImage, true) => "wallpaper (480×800 grayscale 24-bit BMP)",
     };
-    let after = match plan.kind {
-        Sd::Font => "Then choose it in Settings > Reader > Font Options > Font Family.",
-        Sd::Dictionary => "Then choose it in Settings > Reader > Dictionary.",
-        Sd::SleepImage => "Then set Settings > Display > Sleep Screen > Wallpaper to Custom.",
+    // Stock's steps are its own on-screen text in Licorice 20261124.
+    let after = match (plan.kind, stock) {
+        (Sd::Font, false) => "Then choose it in Settings > Reader > Font Options > Font Family.",
+        (Sd::Dictionary, false) => "Then choose it in Settings > Reader > Dictionary.",
+        (Sd::SleepImage, false) => "Then set Settings > Display > Sleep Screen > Wallpaper to Custom.",
+        (Sd::Font, true) => "Then eject the drive, exit USB mode, and choose the font in the reader's font settings.",
+        (Sd::Dictionary, true) => "Then eject the drive and exit USB mode. In the reader's dictionary settings, open Current dictionary, tap the ZIP and wait for the import. Turn on lookup there.",
+        (Sd::SleepImage, true) => "Then eject the drive, exit USB mode, open the reader's wallpapers and tap the picture to use it as the lock screen.",
     };
     let names: Vec<&str> = plan.files.iter().map(|(name, _)| name.as_str()).collect();
     let replaces = match (&plan.replaces, plan.kind) {
         (None, _) => String::new(),
-        (Some(old), Sd::SleepImage) => format!("\n\nThis replaces {old}."),
+        (Some(old), _) if !plan.owns_folder => format!("\n\nThis replaces {old}."),
         (Some(old), _) => format!("\n\nThis replaces {old}. Its files that the new set does not have are deleted."),
     };
     let body = format!(
@@ -604,10 +634,30 @@ pub const SCENES: &[Scene] = &[
     ("sd-card", |s| {
         demo_device(s);
         s.card = Some("/Volumes/X4C".into());
+        s.card_target = Some(Target::CrossInk);
+    }),
+    ("sd-card-stock", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        s.card_target = Some(Target::Stock);
+    }),
+    ("confirm-stock-dictionary", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        s.card_target = Some(Target::Stock);
+        s.sd_install = Some(xteink_core::sdcard::Install {
+            kind: xteink_core::sdcard::Kind::Dictionary,
+            name: "wikdict-en-vi.zip".into(),
+            dest: "dictionaries".into(),
+            files: vec![("wikdict-en-vi.zip".into(), xteink_core::sdcard::Source::Bytes(vec![0; 3 << 20]))],
+            replaces: None,
+            owns_folder: false,
+        });
     }),
     ("inky-catalog", |s| {
         demo_device(s);
         s.card = Some("/Volumes/X4C".into());
+        s.card_target = Some(Target::CrossInk);
         let body = br#"{"dictionaries":[
             {"filename":"Cambridge.zip","size":16684207,"description":"Learner-focused definitions with extensive examples and common-mistake help. Best for improving reading and writing."},
             {"filename":"Oxford English.zip","size":11602309,"description":"Contains broad general-English references. Best for wide-ranging everyday reading."},
@@ -621,6 +671,7 @@ pub const SCENES: &[Scene] = &[
     ("confirm-dictionary", |s| {
         demo_device(s);
         s.card = Some("/Volumes/X4C".into());
+        s.card_target = Some(Target::CrossInk);
         s.sd_install = Some(xteink_core::sdcard::Install {
             kind: xteink_core::sdcard::Kind::Dictionary,
             name: "Webster1913".into(),
@@ -629,6 +680,7 @@ pub const SCENES: &[Scene] = &[
                 .map(|n| (n.to_string(), xteink_core::sdcard::Source::Bytes(vec![0; 4 << 20])))
                 .into(),
             replaces: Some("the installed dictionary .dictionaries/Webster1913".into()),
+            owns_folder: true,
         });
     }),
     ("wifi", |s| demo_web(s)),
