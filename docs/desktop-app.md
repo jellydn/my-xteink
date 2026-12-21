@@ -40,7 +40,8 @@ macOS 13 or later.
 signature, so macOS blocks it the first time. To open it:
 
 1. Check the download: `shasum -a 256 -c SHA256SUMS.txt` in the download folder.
-2. Open the DMG and drag **XTEINK Desktop** to Applications.
+2. Open the DMG and drag **XTEINK Desktop** into the Applications folder in a Finder window.
+   The DMG has no Applications shortcut.
 3. In Finder, right-click (or Control-click) the app and choose **Open**, then **Open** again.
    On macOS 15 and later, if no **Open** button shows, open **System Settings > Privacy &
    Security**, scroll to the message about XTEINK Desktop, and click **Open Anyway**.

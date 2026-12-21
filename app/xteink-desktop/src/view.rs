@@ -57,7 +57,8 @@ fn wifi_card(s: &State, p: Paint) -> El {
     let connected = s.web.is_some() && idle;
     let field = |edit: &rune::TextEdit, key: &'static str, label: &'static str| {
         text_input(edit, type_::BODY).key(key).label(label).single_line().placeholder(label, p.t.text_secondary).color(p.t.text)
-            .grow(1.0).h(30.0).px(space::S2).radius(radius::MD).fill(p.t.control_track)
+            // 13 pt body text is about 18 pt tall; 6 pt above it centers it in the 30 pt row.
+            .grow(1.0).h(30.0).px(space::S2).py(6.0).radius(radius::MD).fill(p.t.control_track)
     };
     let address = row().key("web-address").w_full().gap(space::S2).center_y()
         .child(field(&s.host, "host", "Reader address").on_edit(|s: &mut State| &mut s.host).on_submit(|s: &mut State, _| s.connect_web()))
@@ -68,7 +69,9 @@ fn wifi_card(s: &State, p: Paint) -> El {
             .key("web-hint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary)),
         Some((status, networks)) => {
             let mode = if status.mode == "AP" { "its own hotspot" } else { "joined Wi-Fi" };
-            body.push(fact(p, "web-status", "Reader", &format!("CrossInk {} on {}, {mode}, {}", status.version, status.device, status.ip)));
+            // Two short lines: a long version string and an IP do not fit one mono line.
+            body.push(fact(p, "web-status", "Reader", &format!("CrossInk {} ({})", status.version, status.device)));
+            body.push(fact(p, "web-ip", "Address", &format!("{}, {mode}", status.ip)));
             body.extend(networks.iter().map(|net| {
                 let (index, ssid) = (net.index, net.ssid.clone());
                 let tag = if net.is_last_connected { " · last used" } else { "" };
@@ -663,6 +666,7 @@ fn demo_device(s: &mut State) {
         Port { name: "/dev/cu.usbserial-0001".into(), usb: usb(0x10C4, 0xEA60, "CP2102") },
     ];
     s.selected = Some(0);
+    s.follow_ports = false;
     s.device = Some(DeviceInfo {
         port: "/dev/cu.usbmodem1101".into(),
         chip: "esp32c3".into(),
