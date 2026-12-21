@@ -52,6 +52,11 @@ pub struct State {
     /// The firmware that reads the card, which decides folders and formats. Guessed from the
     /// card's folders; the user can change it, and must choose when the guess fails.
     card_target: Option<Target>,
+    /// The model for font installs. It is separate from `model`, which is cleared when the serial
+    /// port goes away: stock firmware turns its port off in USB Mode, the only mode that shows
+    /// the card. A wrong choice cannot write a font the reader rejects silently: each model's
+    /// font rule is checked by the plan, and the user sees the plan before anything is copied.
+    card_model: Option<Model>,
     /// A font, dictionary or sleep image copy that waits for the user to confirm it.
     sd_install: Option<Install>,
     /// The open Inky catalog sheet.
@@ -170,6 +175,7 @@ impl State {
             full_flash: None,
             card: None,
             card_target: None,
+            card_model: None,
             sd_install: None,
             catalog: None,
             host: TextEdit::new(web::DEFAULT_HOST),
@@ -304,7 +310,7 @@ impl State {
         let on_answer = move |s: &mut State, answer: rune::FileDialogResult, _: &mut Tx| {
             let (Ok(Some(source)), Some(card)) = (answer, s.card.clone()) else { return };
             let planned = match kind {
-                Kind::Font => sdcard::plan_font(&card, &source, s.model, target),
+                Kind::Font => sdcard::plan_font(&card, &source, s.card_model, target),
                 Kind::Dictionary => sdcard::plan_dictionary(&card, &source, target),
                 Kind::SleepImage => sdcard::plan_sleep_image(&card, &source, target),
             };
@@ -579,6 +585,7 @@ impl State {
                     [only] => Some(*only),
                     _ => None,
                 };
+                self.card_model = self.model.or(self.card_model);
                 self.device = Some(info);
                 self.guard = Some(guard);
             }
@@ -608,7 +615,7 @@ impl State {
                 let planned = match collection.kind() {
                     // Inky's packages are CrossInk formats; the card shows Inky only for CrossInk.
                     Kind::Dictionary => sdcard::plan_dictionary(&card, &folder, Target::CrossInk),
-                    _ => sdcard::plan_font(&card, &folder, self.model, Target::CrossInk),
+                    _ => sdcard::plan_font(&card, &folder, self.card_model, Target::CrossInk),
                 };
                 match planned {
                     Ok(plan) => self.sd_install = Some(plan),

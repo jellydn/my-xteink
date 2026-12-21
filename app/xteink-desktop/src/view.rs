@@ -164,6 +164,18 @@ fn sd_card(s: &State, p: Paint) -> El {
     let firmware = row().key("card-target").w_full().gap(space::S3).center_y()
         .child(text("Firmware").w(90.0).font(type_::LABEL).color(p.t.text_secondary))
         .child(row().role("radiogroup").label("Firmware on the reader").gap(space::S2).children(choices));
+    // Fonts depend on the model, and the card is often mounted with no serial port to read it.
+    let models = [Model::X4, Model::X4Classic, Model::X4Pro].map(|model| {
+        let on = s.card_model == Some(model);
+        el().key(format!("card-model-{}", model.name())).role("radio").label(model.name()).checked(on)
+            .focusable(s.busy.is_none()).h(28.0).px(space::S3).center().radius(radius::MD)
+            .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
+            .on_press(move |s: &mut State| if s.busy.is_none() { s.card_model = Some(model) })
+            .child(text(model.name()).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
+    });
+    let model_row = row().key("card-model").w_full().gap(space::S3).center_y()
+        .child(text("Model").w(90.0).font(type_::LABEL).color(p.t.text_secondary))
+        .child(row().role("radiogroup").label("Reader model, for fonts").gap(space::S2).children(models));
     let target_hint = match s.card_target {
         _ if s.card.is_none() => None,
         None => Some(("The card has folders from both firmwares, or from neither. Choose the firmware the reader runs now.", p.t.text)),
@@ -181,6 +193,7 @@ fn sd_card(s: &State, p: Paint) -> El {
             .font(type_::LABEL).color(p.t.text_secondary));
     card(p, "sd", "SD card: fonts, dictionaries, sleep images").child(line)
         .children(s.card.is_some().then_some(firmware))
+        .children(s.card.is_some().then_some(model_row))
         .children(target_hint.map(|(hint, color)| text(hint).key("target-hint").w_full().wrap().font(type_::LABEL).color(color)))
         .child(actions).child(inky)
 }
@@ -339,7 +352,10 @@ fn model_picker(s: &State, info: &DeviceInfo, p: Paint) -> El {
         el().key(format!("model-{}", model.name())).role("radio").label(model.name()).checked(on)
             .focusable(info.models().len() > 1).h(28.0).px(space::S3).center().radius(radius::MD)
             .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
-            .on_press(move |s: &mut State| s.model = Some(model))
+            .on_press(move |s: &mut State| {
+                s.model = Some(model);
+                s.card_model = Some(model);
+            })
             .child(text(model.name()).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
     });
     row().key("model").w_full().gap(space::S3).center_y()
@@ -664,10 +680,15 @@ pub const SCENES: &[Scene] = &[
         s.card = Some("/Volumes/X4C".into());
         s.card_target = Some(Target::CrossInk);
     }),
+    // Stock in USB Mode: the serial port is off, so the model is chosen in the SD card section.
     ("sd-card-stock", |s| {
-        demo_device(s);
+        s.ports.clear();
+        s.selected = None;
+        s.follow_ports = false;
+        s.notice = None;
         s.card = Some("/Volumes/X4C".into());
         s.card_target = Some(Target::Stock);
+        s.card_model = Some(Model::X4Classic);
     }),
     ("confirm-stock-dictionary", |s| {
         demo_device(s);

@@ -185,7 +185,7 @@ pub fn plan_font(root: &Path, family: &Path, model: Option<Model>, target: Targe
             return Err(Error::Refused("The X4 needs .cpfont packs; convert .ttf/.otf files with CrossPoint's Font Builder.".into()));
         }
         None => {
-            return Err(Error::Refused("Only the X4 Classic and X4 Pro load .ttf/.otf. Read chip info and choose your model first.".into()));
+            return Err(Error::Refused("Only the X4 Classic and X4 Pro load .ttf/.otf. Choose the reader's model in the SD card section first.".into()));
         }
     }
     if let Some(variable) = fonts.iter().find(|p| ext(p) != "cpfont" && is_variable_font(p)) {
@@ -231,7 +231,7 @@ fn plan_stock_font(root: &Path, family: &Path, model: Option<Model>) -> Result<I
         Some(Model::X4) => {
             return Err(Error::Refused("The X4's stock firmware reads only XTEINK's .bin fonts, which this app cannot make.".into()));
         }
-        None => return Err(Error::Refused("Read chip info and choose your model first.".into())),
+        None => return Err(Error::Refused("Choose the reader's model in the SD card section first.".into())),
     }
     let dest = PathBuf::from("fonts");
     let files: Vec<(String, Source)> = fonts.into_iter().map(|p| (folder_name(&p).unwrap(), Source::File(p))).collect();

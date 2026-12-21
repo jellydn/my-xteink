@@ -291,7 +291,9 @@ what it will copy and waits for **Copy to card**.
      files on the X4 Classic and X4 Pro only. Do not mix the two kinds. The family goes to
      `/.fonts/<Family>/`, or replaces an installed `/fonts/<Family>/` in place. Pick it in
      **Settings > Reader > Font Options > Font Family**.
-     `.ttf`/`.otf` needs the model chosen in the Device card first. Variable fonts (one file
+     `.ttf`/`.otf` needs the model chosen under **Model** in the SD card section. Reading chip
+     info fills it in; with the card mounted and no serial port, as on stock in USB Mode,
+     choose it from the label on the back. Variable fonts (one file
      with many weights, such as Google Fonts' `Bitter[wght].ttf`) are refused, because the
      reader loads only static files.
    - **Add dictionary…**: choose a StarDict folder with an uncompressed `.idx` and a matching
@@ -331,8 +333,10 @@ Rules come from CrossInk's [SD Card Fonts](https://github.com/uxjulia/CrossInk/b
 
 After you choose the card, the app sets **Firmware** from the folders on it: `/.crosspoint`
 means CrossInk or CrossPoint, `/XTData` or `/XTCache` means XTEINK stock. When the card has
-both or neither, choose it yourself. The add buttons stay off until a firmware is chosen. On
-stock, connect the reader in **USB Mode**.
+both or neither, choose it yourself. A card that has run both firmwares often has both. The
+add buttons stay off until a firmware is chosen. On stock, connect the reader in **USB Mode**.
+Stock turns its serial port off in USB Mode, so choose the **Model** in the SD card section
+for fonts.
 
 Stock reads other folders and formats:
 
