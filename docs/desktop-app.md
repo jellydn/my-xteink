@@ -132,7 +132,9 @@ The reader cannot be in all modes at once, so the backup goes in parts:
 3. **Add settings** (CrossInk only): connect over Wi-Fi in the Wi-Fi section.
 4. **Finish.** You can leave out step 2 or 3.
 
-`setup.json` lists every file with its size and SHA-256. It is written again after each part.
+`setup.json` lists each card file with its size and SHA-256. The flash copy keeps its own size and
+SHA-256 in `flash/flash.json`, the same manifest as any flash backup. `setup.json` is written again
+after each part.
 
 **Restore whole setup…** opens a `setup.json` and checks every file's checksum before it shows
 anything. Restore in this order; each part asks first:
