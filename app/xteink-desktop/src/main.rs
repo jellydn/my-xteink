@@ -11,7 +11,7 @@ mod view;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use rune::{App, AppSpec, FileDialogOptions, Tx, Waker};
+use rune::{App, AppSpec, FileDialogOptions, Tx, WakeKey, Waker};
 use xteink_core::backup::{self, Backup};
 use xteink_core::catalog::{self, Collection, Package};
 use xteink_core::device::{Device, DeviceInfo, Model, Progress};
@@ -52,6 +52,8 @@ pub struct State {
     events: Receiver<Event>,
     sender: Sender<Event>,
     waker: Option<Waker>,
+    /// When `poll` next checks the port list or a running job, in `poll`'s clock seconds.
+    next_tick: f64,
 }
 
 pub struct Catalog {
@@ -111,6 +113,7 @@ impl State {
             events,
             sender,
             waker: None,
+            next_tick: 0.0,
         };
         state.rescan();
         state
@@ -132,6 +135,28 @@ impl State {
         self.device = None;
         self.model = None;
         self.guard = None;
+    }
+
+    /// Rescans without the Rescan button's reset, so the list follows the reader as its port
+    /// comes and goes: stock firmware turns the port off, and a reset re-creates it. The chosen
+    /// port, model and device facts stay while that port stays. Returns whether the list changed.
+    fn refresh_ports(&mut self) -> bool {
+        let Ok(found) = ports::scan() else { return false };
+        if found.iter().map(|p| &p.name).eq(self.ports.iter().map(|p| &p.name)) {
+            return false;
+        }
+        let before = self.port().map(|p| p.name.clone());
+        self.ports = found;
+        self.selected = before
+            .as_ref()
+            .and_then(|name| self.ports.iter().position(|p| &p.name == name))
+            .or_else(|| self.ports.iter().position(Port::is_reader));
+        if self.port().map(|p| &p.name) != before.as_ref() {
+            self.device = None;
+            self.model = None;
+            self.guard = None;
+        }
+        true
     }
 
     fn select(&mut self, index: usize) {
@@ -421,12 +446,26 @@ fn read_info(port: &Port, library: &std::path::Path) -> xteink_core::Result<(Dev
 fn main() {
     let spec = AppSpec {
         setup: Some(|s: &mut State, waker| s.waker = Some(waker)),
-        poll: Some(|s: &mut State, _, _| {
+        poll: Some(|s: &mut State, now, tx| {
+            const TICK: WakeKey = WakeKey::new(1);
             let mut changed = false;
             while let Ok(event) = s.events.try_recv() {
                 s.apply(event);
                 changed = true;
             }
+            // A worker's wake was sometimes not followed by a frame on macOS, which left a
+            // finished job on screen as running. The timer runs `poll` anyway: often while a job
+            // runs, and every 2 s when idle to refresh the port list. A job holds its port, so
+            // the list is left alone then.
+            let interval = if s.busy.is_some() { 0.25 } else { 2.0 };
+            if now >= s.next_tick {
+                if s.busy.is_none() {
+                    changed |= s.refresh_ports();
+                }
+                s.next_tick = now + interval;
+            }
+            s.next_tick = s.next_tick.min(now + interval);
+            tx.wake_at_key(TICK, s.next_tick);
             changed
         }),
         scenes: view::SCENES,

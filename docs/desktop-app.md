@@ -34,6 +34,9 @@ The first build downloads and compiles Rune, which takes several minutes.
    ID, `303A:1001`. That is the Espressif USB-Serial/JTAG controller built into the ESP32-C3 and
    ESP32-S3.
    Any ESP32 board with native USB has the same ID, so the chip read in step 3 is the real check.
+   While no job runs, the app also checks the port list every 2 seconds. A port that goes away,
+   such as when stock firmware starts, leaves the list, and the chip info goes with it. A reader
+   port that appears is selected. Rescan also clears the chip info and model of a port that stays.
 3. Click **Read chip info**. The app connects to the ROM loader and shows the chip, MAC and flash
    size. Connecting restarts the reader into download mode. It boots its firmware again after
    each operation.
@@ -274,6 +277,13 @@ cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 
 Scenes: `detected`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
 `confirm-install`, `pick-model`, `wrong-model`, `sd-card`, `confirm-dictionary`.
+
+To test the port list as a device is plugged in and unplugged, keep the window visible on an
+unlocked screen. Rune still runs the 2-second port check while the window is covered, minimised
+or behind a locked screen, but it builds the new view only when the window can draw again. An
+inspect `tree` read of a covered window, for example one started with `--inspect-background`,
+shows the old list until the window shows or `snap` forces a frame. A user never sees that
+stale list, because a covered window shows nothing.
 
 ## Known limits and open questions
 
