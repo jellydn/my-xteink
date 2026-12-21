@@ -10,3 +10,9 @@ xteink-core.workspace = true
 rune.workspace = true
 # Only for the headless scenes' made-up settings.
 serde_json = "1"
+
+# Read by `rune bundle`, which the release workflow runs.
+[package.metadata.rune.bundle]
+name = "XTEINK Desktop"
+id = "io.github.jellydn.xteink-desktop"
+category = "public.app-category.utilities"

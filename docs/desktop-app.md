@@ -7,7 +7,7 @@ backup, and installs firmware. It uses the [`espflash`](https://crates.io/crates
 crate, so you do not need Python or esptool. The UI uses [Rune](https://github.com/anomalyco/rune).
 macOS is the main host. Linux builds too.
 
-Status: Phases 1 to 5 are built. Unit tests and headless UI snapshots pass. On an X4 Classic
+Status: Phases 1 to 6 are built. Unit tests and headless UI snapshots pass. On an X4 Classic
 (esp32s3 v0.2, 16 MiB, USB ID 303A:1001) on 2026-12-20, Rescan, Read chip info, Back up full flash
 and Install firmware (CrossInk RC-2) all worked; see the
 [install record](../experiments/x4c-crossink-rc2-install.md). On the same reader, Restore from
@@ -28,6 +28,39 @@ cargo test -p xteink-core              # unit tests for the device logic
 ```
 
 The first build downloads and compiles Rune, which takes several minutes.
+
+## Install a release (Phase 6)
+
+Each `v*` tag runs [`.github/workflows/release.yml`](../.github/workflows/release.yml) on a
+macOS runner. It publishes `XTEINK-Desktop-<version>-macos-arm64.dmg`, a `.zip` of the same app,
+and `SHA256SUMS.txt` on the repository's Releases page. The build is for Apple silicon Macs with
+macOS 13 or later.
+
+**The app is not signed with a Developer ID and not notarized.** It has only an ad-hoc
+signature, so macOS blocks it the first time. To open it:
+
+1. Check the download: `shasum -a 256 -c SHA256SUMS.txt` in the download folder.
+2. Open the DMG and drag **XTEINK Desktop** to Applications.
+3. In Finder, right-click (or Control-click) the app and choose **Open**, then **Open** again.
+   On macOS 15 and later, if no **Open** button shows, open **System Settings > Privacy &
+   Security**, scroll to the message about XTEINK Desktop, and click **Open Anyway**.
+4. Or remove the quarantine flag in Terminal, then open the app as usual:
+
+   ```sh
+   xattr -dr com.apple.quarantine "/Applications/XTEINK Desktop.app"
+   ```
+
+Do this only for a file from this repository's Releases page whose checksum matches.
+
+To build the same files locally on a Mac:
+
+```sh
+cargo install --locked --git https://github.com/anomalyco/rune --rev <rev from app/Cargo.toml> rune-cli
+cd app
+rune bundle -p xteink-desktop --format app-zip,dmg --sign-identity -
+```
+
+The files are in `app/target/bundle/`.
 
 ## Use it
 

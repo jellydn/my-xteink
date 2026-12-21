@@ -1,0 +1,103 @@
+name: Release
+
+# Builds the desktop app for Apple silicon Macs and publishes a DMG and a ZIP. The app is not
+# signed with a Developer ID or notarized; `rune bundle` gives it an ad-hoc signature, as
+# jellydn/oak's release does. docs/desktop-app.md explains how to open it.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag, e.g. v0.1.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve release tag
+        id: vars
+        env:
+          INPUT_TAG: ${{ github.event.inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="${INPUT_TAG}"
+          fi
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tag must look like v0.1.0, got '$tag'."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+
+      # The CLI must come from the same Rune revision that the app pins.
+      - name: Install the Rune CLI
+        run: |
+          rev="$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' app/Cargo.toml)"
+          test -n "$rev"
+          cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" rune-cli
+
+      - name: Build DMG and ZIP
+        id: assets
+        working-directory: app
+        env:
+          VERSION: ${{ steps.vars.outputs.version }}
+        run: |
+          out="$PWD/target/release-assets"
+          rune bundle -p xteink-desktop --version "$VERSION" --format app-zip,dmg --sign-identity - --out-dir "$out"
+          dmg="$out/XTEINK-Desktop-$VERSION-macos-arm64.dmg"
+          zip="$out/XTEINK-Desktop-$VERSION-macos-arm64.zip"
+          mv "$out/xteink-desktop-macos-aarch64.dmg" "$dmg"
+          mv "$out/xteink-desktop-macos-aarch64.app.zip" "$zip"
+          shasum -a 256 "$dmg" "$zip" | sed "s|$out/||" > "$out/SHA256SUMS.txt"
+          {
+            echo "dmg_path=$dmg"
+            echo "zip_path=$zip"
+            echo "sums_path=$out/SHA256SUMS.txt"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: xteink-desktop-${{ steps.vars.outputs.tag }}
+          path: |
+            ${{ steps.assets.outputs.dmg_path }}
+            ${{ steps.assets.outputs.zip_path }}
+            ${{ steps.assets.outputs.sums_path }}
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.vars.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            XTEINK Desktop for Apple silicon Macs (macOS 13 or later).
+
+            This build is not signed with a Developer ID and not notarized. macOS blocks it the
+            first time: right-click the app and choose Open, or run
+            `xattr -dr com.apple.quarantine "/Applications/XTEINK Desktop.app"`.
+            See docs/desktop-app.md. Back up your reader before you flash anything.
+          files: |
+            ${{ steps.assets.outputs.dmg_path }}
+            ${{ steps.assets.outputs.zip_path }}
+            ${{ steps.assets.outputs.sums_path }}
