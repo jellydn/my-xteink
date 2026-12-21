@@ -132,7 +132,10 @@ The reader cannot be in all modes at once, so the backup goes in parts:
 3. **Add settings** (CrossInk only): connect over Wi-Fi in the Wi-Fi section.
 4. **Finish.** You can leave out step 2 or 3.
 
-`setup.json` lists each card file with its size and SHA-256. The flash copy keeps its own size and
+`setup.json` lists each card file and `settings.json` with their SHA-256. Opening a setup backup
+checks all of them. A new **Add SD card** copies into a new `card-<time>` folder, and
+`setup.json` switches to it only when the copy is complete, so a failed copy keeps the earlier
+one. The flash copy keeps its own size and
 SHA-256 in `flash/flash.json`, the same manifest as any flash backup. `setup.json` is written again
 after each part.
 
@@ -141,7 +144,8 @@ anything. Restore in this order; each part asks first:
 
 1. **Flash…** opens the usual restore sheet. It refuses a backup from another reader.
 2. **SD card…** shows how many files it copies and which files on the card it replaces. Files the
-   backup does not hold stay on the card. Each file is read back and checked.
+   backup does not hold stay on the card, and the app does not write through a link. Each file
+   is read back and checked.
 3. **Settings…** opens the usual settings restore sheet.
 
 A restore writes only under the setup folders. It refuses a `setup.json` that names any other
@@ -296,8 +300,9 @@ what it will copy and waits for **Copy to card**.
      `/.fonts/<Family>/`, or replaces an installed `/fonts/<Family>/` in place. Pick it in
      **Settings > Reader > Font Options > Font Family**.
      `.ttf`/`.otf` needs the model chosen under **Model** in the SD card section. Reading chip
-     info fills it in; with the card mounted and no serial port, as on stock in USB Mode,
-     choose it from the label on the back. Variable fonts (one file
+     info fills it in on the X4 only. The X4 Classic and X4 Pro share a chip, so choose between
+     them from the label on the back. Choose it there too when the card is mounted with no
+     serial port, as on stock in USB Mode. Variable fonts (one file
      with many weights, such as Google Fonts' `Bitter[wght].ttf`) are refused, because the
      reader loads only static files.
    - **Add dictionary…**: choose a StarDict folder with an uncompressed `.idx` and a matching
@@ -368,8 +373,10 @@ steps above come from the strings in XTEINK's Licorice 20261124 image for the X4
 as "Put .ttf files in the fonts folder on the SD card", "Copy the original ZIP to dictionaries/
 at the USB disk root. Do not unzip it." and "Put pictures in the wallpaper or Pushed Images
 folder on the TF card. JPG, PNG and BMP". The 24-bit BMP choice follows community guides,
-which report that stock ignores low-bit BMPs. **None of this is tested on a reader yet**, and
-Licorice 20261218 may differ.
+which report that stock ignores low-bit BMPs. The font, dictionary ZIP and wallpaper installs
+worked on an X4 Classic with Licorice 20261124 on 2026-12-21 (see the
+[SD-card record](../experiments/x4c-sd-card-installs.md)). Licorice 20261218 is not tested and
+may differ.
 
 ## Wi-Fi and settings over Wi-Fi (Phase 5)
 
@@ -383,8 +390,11 @@ Stock firmware and CrossPoint builds without this API are not supported here.
 2. Type the address that the reader shows, or keep `crosspoint.local`, and click **Connect**.
    The card shows the CrossInk version, the mode and the saved networks.
    **Connect** tries 6 times, 10 s apart, because the reader can refuse connections for a few
-   minutes after File Transfer starts. All later actions go to the IP address that the reader
-   reported, not to the address field. If you change the address, click **Connect** again.
+   minutes after File Transfer starts. All later actions go to the address that **Connect**
+   used, not to the address field. When that was a `.local` name such as `crosspoint.local`,
+   the app uses the IP address the reader reported instead, but only a private or link-local
+   one, so a write never leaves the local network. Each sheet names the address it writes to.
+   If you change the address, click **Connect** again.
 3. Choose what to do:
    - **Save network…** adds the network typed in the form. If the reader already has that name,
      the app updates it, and an empty password field keeps the saved password. A sheet shows

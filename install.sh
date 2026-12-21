@@ -109,8 +109,19 @@ if [ -z "$app" ]; then
 fi
 target="$DEST/$(basename "$app")"
 mkdir -p "$DEST"
-rm -rf "$target"
-ditto "$app" "$target"
+# Copy next to the old app first, so a full disk or a failed copy leaves the old app working.
+staged="$target.new-$$"
+rm -rf "$staged"
+ditto "$app" "$staged" || {
+	rm -rf "$staged"
+	log_error "Cannot copy the app to $DEST. The installed app, if any, is unchanged."
+	exit 1
+}
+if [ -e "$target" ]; then
+	mv "$target" "$target.old-$$"
+fi
+mv "$staged" "$target"
+rm -rf "$target.old-$$"
 # The app has an ad-hoc signature, not a Developer ID. Without this, macOS refuses to open it.
 xattr -dr com.apple.quarantine "$target" 2>/dev/null || true
 

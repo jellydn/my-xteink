@@ -98,7 +98,7 @@ fn wifi_card(s: &State, p: Paint) -> El {
         .child(button(p, "wifi-save", "Save network…", Kind::Plain, connected, |s: &mut State, _| s.ask_save_network()));
     let settings = row().key("settings-actions").gap(space::S2)
         .child(button(p, "settings-backup", "Back up settings", Kind::Primary, connected, |s: &mut State, _| s.back_up_settings()))
-        .child(button(p, "settings-restore", "Restore settings…", Kind::Plain, connected, |s: &mut State, tx| s.choose_settings_restore(tx)));
+        .child(button(p, "settings-restore", "Restore settings…", Kind::Plain, connected, |s: &mut State, tx| { s.guided = None; s.choose_settings_restore(tx) }));
     card(p, "wifi", "Wi-Fi and settings (CrossInk)").children(body).child(add).child(settings)
 }
 
@@ -184,11 +184,11 @@ fn sd_card(s: &State, p: Paint) -> El {
     };
     let actions = row().key("sd-actions").gap(space::S2)
         .child(button(p, "choose-card", "Choose SD card…", Kind::Plain, s.busy.is_none(), |s: &mut State, tx| s.choose_card(tx)))
-        .child(button(p, "add-font", "Add font…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::Font, tx)))
-        .child(button(p, "add-dictionary", "Add dictionary…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::Dictionary, tx)))
-        .child(button(p, "add-sleep", "Add sleep image…", Kind::Plain, ready, |s: &mut State, tx| s.choose_sd_source(Sd::SleepImage, tx)));
+        .child(button(p, "add-font", "Add font…", Kind::Plain, ready, |s: &mut State, tx| { s.guided = None; s.choose_sd_source(Sd::Font, tx) }))
+        .child(button(p, "add-dictionary", "Add dictionary…", Kind::Plain, ready, |s: &mut State, tx| { s.guided = None; s.choose_sd_source(Sd::Dictionary, tx) }))
+        .child(button(p, "add-sleep", "Add sleep image…", Kind::Plain, ready, |s: &mut State, tx| { s.guided = None; s.choose_sd_source(Sd::SleepImage, tx) }));
     let inky = row().key("sd-inky").gap(space::S2).center_y()
-        .child(button(p, "inky-catalog", "Download from Inky…", Kind::Plain, ready && !stock, |s: &mut State, _| s.open_catalog(Collection::ReaderFonts)))
+        .child(button(p, "inky-catalog", "Download from Inky…", Kind::Plain, ready && !stock, |s: &mut State, _| { s.guided = None; s.open_catalog(Collection::ReaderFonts) }))
         .child(text(if stock { "Inky's packages are CrossInk formats, not for stock" } else { "Fonts and dictionaries from CrossInk's Inky site" })
             .font(type_::LABEL).color(p.t.text_secondary));
     card(p, "sd", "SD card: fonts, dictionaries, sleep images").child(line)
@@ -314,10 +314,10 @@ fn device_card(s: &State, p: Paint) -> El {
     // Reads on one row, writes on the next, so the two kinds of action stay apart.
     let reads = row().key("read-actions").gap(space::S2)
         .child(button(p, "read-info", "Read chip info", Kind::Plain, ready, |s: &mut State, _| s.read_info()))
-        .child(button(p, "backup", "Back up full flash", Kind::Primary, ready, |s: &mut State, _| s.back_up()));
+        .child(button(p, "backup", "Back up full flash", Kind::Primary, ready, |s: &mut State, _| { s.guided = None; s.back_up() }));
     let writes = row().key("write-actions").gap(space::S2)
-        .child(button(p, "install", "Install firmware…", Kind::Plain, guarded, |s: &mut State, tx| s.choose_firmware(tx)))
-        .child(button(p, "install-stock", "Install stock…", Kind::Plain, guarded, |s: &mut State, _| s.fetch_stock()))
+        .child(button(p, "install", "Install firmware…", Kind::Plain, guarded, |s: &mut State, tx| { s.guided = None; s.choose_firmware(tx) }))
+        .child(button(p, "install-stock", "Install stock…", Kind::Plain, guarded, |s: &mut State, _| { s.guided = None; s.fetch_stock() }))
         .child(button(p, "restore", "Restore from backup…", Kind::Plain, ready, |s: &mut State, tx| s.choose_restore(tx)));
     card(p, "device", "Device").children(body).child(reads).child(writes)
 }
@@ -790,6 +790,8 @@ fn demo_setup() -> xteink_core::setup_backup::SetupBackup {
             mac: "AA:BB:CC:DD:EE:FF".into(),
             flash: "flash.json".into(),
             settings: Some("settings.json".into()),
+            settings_sha256: None,
+            card_dir: "card".into(),
             card: vec![file(".fonts/Literata/Literata-Regular.cpfont", 6 << 20), file("dictionaries/wikdict-en-vi.zip", 3 << 20)],
         },
     }

@@ -25,8 +25,17 @@ impl State {
         }
     }
 
-    /// Moves the guided setup on when the action for its current step finished.
+    /// Moves the guided setup on when the action that a guided button started for `step`
+    /// finished. The same kind of action started elsewhere does not count.
     pub(crate) fn advance(&mut self, step: Step) {
+        if self.guided == Some(step) {
+            self.guided = None;
+            self.finish_step(step);
+        }
+    }
+
+    /// Marks `step` done without an action: the user's own Done, or a verified backup.
+    pub(crate) fn finish_step(&mut self, step: Step) {
         if let Some(flow) = &mut self.flow {
             flow.finish(step);
         }
@@ -46,6 +55,7 @@ impl State {
     fn fetch_official(&mut self) {
         let (Some(flow), Some(model)) = (&self.flow, self.model) else { return };
         let choice = flow.choice;
+        self.guided = Some(Step::Firmware);
         if choice == Choice::Stock {
             return self.fetch_stock();
         }
@@ -58,6 +68,11 @@ impl State {
     /// The SD-card steps use the layout of the firmware the flow installs.
     fn flow_sd_source(&mut self, kind: Sd, tx: &mut Tx) {
         if let Some(flow) = &self.flow {
+            self.guided = Some(match kind {
+                Sd::Font => Step::Fonts,
+                Sd::Dictionary => Step::Dictionary,
+                Sd::SleepImage => Step::SleepImage,
+            });
             self.card_target = Some(flow.choice.sd_target());
             self.choose_sd_source(kind, tx);
         }
@@ -189,9 +204,12 @@ fn step_actions(s: &State, step: Step, p: Paint) -> El {
     let has_card = s.card.is_some();
     let main = match step {
         Step::Backup => {
-            let back_up = button(p, "step-backup", "Back up full flash", Kind::Primary, idle && s.port().is_some(), |s: &mut State, _| s.back_up());
+            let back_up = button(p, "step-backup", "Back up full flash", Kind::Primary, idle && s.port().is_some(), |s: &mut State, _| {
+                s.guided = Some(Step::Backup);
+                s.back_up();
+            });
             let reuse = button(p, "step-use-backup", "Use verified backup", Kind::Plain, idle && matches!(s.guard, Some(Ok(_))), |s: &mut State, _| {
-                s.advance(Step::Backup)
+                s.finish_step(Step::Backup)
             });
             return row().key("step-actions").gap(space::S2).child(back_up).child(reuse);
         }
@@ -200,8 +218,11 @@ fn step_actions(s: &State, step: Step, p: Paint) -> El {
         Step::Dictionary if has_card => button(p, "step-dictionary", "Add dictionary…", Kind::Primary, idle, |s: &mut State, tx| s.flow_sd_source(Sd::Dictionary, tx)),
         Step::SleepImage if has_card => button(p, "step-sleep", "Add image…", Kind::Primary, idle, |s: &mut State, tx| s.flow_sd_source(Sd::SleepImage, tx)),
         Step::Fonts | Step::Dictionary | Step::SleepImage => choose_card,
-        Step::Wifi => button(p, "step-done", "Done", Kind::Primary, idle, |s: &mut State, _| s.advance(Step::Wifi)),
-        Step::Settings => button(p, "step-settings", "Restore settings…", Kind::Primary, idle && s.web.is_some(), |s: &mut State, tx| s.choose_settings_restore(tx)),
+        Step::Wifi => button(p, "step-done", "Done", Kind::Primary, idle, |s: &mut State, _| s.finish_step(Step::Wifi)),
+        Step::Settings => button(p, "step-settings", "Restore settings…", Kind::Primary, idle && s.web.is_some(), |s: &mut State, tx| {
+            s.guided = Some(Step::Settings);
+            s.choose_settings_restore(tx);
+        }),
     };
     row().key("step-actions").gap(space::S2).child(main).child(skip)
 }

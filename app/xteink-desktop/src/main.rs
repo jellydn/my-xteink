@@ -74,6 +74,9 @@ pub struct State {
     wifi_change: Option<WifiChange>,
     /// The guided setup for the firmware the user picked.
     flow: Option<Flow>,
+    /// The step whose guided button started the running action. Only that action moves the
+    /// flow, so the same kind of action started elsewhere in the window does not.
+    guided: Option<Step>,
     whole: Option<Whole>,
     /// A whole-setup card restore waiting for the user to confirm it.
     card_restore: Option<CardPlan>,
@@ -185,6 +188,7 @@ impl State {
             settings_restore: None,
             wifi_change: None,
             flow: None,
+            guided: None,
             whole: None,
             card_restore: None,
             notice: None,
@@ -476,7 +480,8 @@ impl State {
     ///
     /// On the X4 Classic, the reader refused connections for a few minutes after File Transfer
     /// showed its address, and `crosspoint.local` sometimes did not resolve. So Connect tries 6
-    /// times, 10 s apart, and later jobs use the IP address the reader reports instead of the name.
+    /// times, 10 s apart. When it reached a `.local` name, later jobs use the IP address the
+    /// reader reports; see [`lan_address_for`].
     fn connect_web(&mut self) {
         let host = self.host.text.trim().to_string();
         self.spawn_web(host, "Connecting to the reader over Wi-Fi", |reader, host, _| {
@@ -487,8 +492,8 @@ impl State {
                     Err(_) if tries < 6 => std::thread::sleep(std::time::Duration::from_secs(10)),
                     result => {
                         return Event::Web(result.map(|mut connected| {
-                            if !connected.status.ip.is_empty() {
-                                connected.host = connected.status.ip.clone();
+                            if let Some(ip) = lan_address_for(&connected.host, &connected.status.ip) {
+                                connected.host = ip;
                             }
                             connected
                         }));
@@ -630,7 +635,6 @@ impl State {
             }
             Event::Web(Ok(read)) => self.web = Some(read),
             Event::WifiChanged(done, Ok(read)) => {
-                self.advance(Step::Wifi);
                 self.web = Some(read);
                 self.notice = Some(Notice::Ok(done));
             }
@@ -642,12 +646,16 @@ impl State {
             }
             Event::SettingsPlanned(Ok(planned)) => self.settings_restore = Some(planned),
             Event::SettingsRestored(Ok(done)) => {
-                self.advance(Step::Settings);
+                // Settings that still differ keep the step open, so the user can try again.
+                if done.differ.is_empty() {
+                    self.advance(Step::Settings);
+                }
                 self.notice = Some(restored_notice(&done));
             }
             Event::Official(Ok(firmware)) => self.install = Some(firmware),
             Event::SetupStarted(Ok((setup, image))) => {
-                self.advance(Step::Backup);
+                // A verified backup of this reader, like Use verified backup.
+                self.finish_step(Step::Backup);
                 self.guard = Some(Ok(image));
                 self.whole = Some(Whole::Building(setup));
             }
@@ -689,6 +697,15 @@ impl State {
             }
         }
     }
+}
+
+/// The reader's own IP address to use instead of `host`, or `None` to keep `host`. Only a
+/// `.local` name is replaced, and only by a private or link-local IPv4 address: the reply is
+/// not proof of who answered, so it must not send later writes, such as a Wi-Fi password, to
+/// an address outside the local network. Every sheet names the address it writes to.
+fn lan_address_for(host: &str, reported: &str) -> Option<String> {
+    let ip: std::net::Ipv4Addr = reported.parse().ok()?;
+    (host.ends_with(".local") && (ip.is_private() || ip.is_link_local())).then(|| ip.to_string())
 }
 
 fn read_web(reader: &Reader, host: String) -> Result<Connected, String> {

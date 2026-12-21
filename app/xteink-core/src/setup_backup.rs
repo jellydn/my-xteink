@@ -9,7 +9,9 @@
 //! still says what it holds.
 //!
 //! Layout: `<library>/setups/<mac>-<time>/` with `setup.json`, `flash/` (a copy of the flash
-//! backup, so the folder works on its own when moved), `settings.json` and `card/`.
+//! backup, so the folder works on its own when moved), `settings.json` and `card-<time>/`.
+//! A new card snapshot goes into a new folder, and `setup.json` names it only once it is
+//! complete, so a failed refresh leaves the earlier snapshot usable.
 
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -37,8 +39,18 @@ pub struct Manifest {
     pub flash: String,
     /// `settings.json` when the settings were added.
     pub settings: Option<String>,
+    /// The SHA-256 of `settings.json`, so a changed file is refused like a changed card file.
+    #[serde(default)]
+    pub settings_sha256: Option<String>,
+    /// The folder that holds the card snapshot named in `card`.
+    #[serde(default = "first_card_dir")]
+    pub card_dir: String,
     /// Empty until the card is added.
     pub card: Vec<CardFile>,
+}
+
+fn first_card_dir() -> String {
+    "card".into()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -53,6 +65,28 @@ pub struct CardFile {
 pub struct SetupBackup {
     pub dir: PathBuf,
     pub manifest: Manifest,
+}
+
+/// Writes beside and renames, so a full disk or a crash leaves the old file whole.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Where a card file goes. Refuses a symbolic link on the way, so a write cannot leave the
+/// card's setup folders even when the path names only setup folders.
+fn card_target(card: &Path, rel: &Path) -> Result<PathBuf> {
+    let mut at = card.to_path_buf();
+    for part in rel.components() {
+        at.push(part);
+        if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(Error::Refused(format!("{} on the card is a link; the app does not write through links.", at.display())));
+        }
+    }
+    Ok(at)
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -85,27 +119,43 @@ impl SetupBackup {
         std::fs::write(into.join(&flash.manifest.image), image)?;
         std::fs::copy(&flash.manifest_path, into.join(MANIFEST_COPY))?;
         let flash = MANIFEST_COPY.to_string();
-        let setup = SetupBackup { dir, manifest: Manifest { created_unix, mac, flash, settings: None, card: Vec::new() } };
+        let manifest = Manifest { created_unix, mac, flash, settings: None, settings_sha256: None, card_dir: first_card_dir(), card: Vec::new() };
+        let setup = SetupBackup { dir, manifest };
         setup.save()?;
         Ok(setup)
     }
 
     fn save(&self) -> Result<()> {
         let json = serde_json::to_vec_pretty(&self.manifest).map_err(Error::Manifest)?;
-        std::fs::write(self.dir.join(MANIFEST), json)?;
-        Ok(())
+        write_atomic(&self.dir.join(MANIFEST), &json)
+    }
+
+    fn card_dir(&self) -> Result<PathBuf> {
+        let name = &self.manifest.card_dir;
+        if !name.starts_with("card") || name.contains(['/', '\\']) {
+            return Err(Error::Refused(format!("The setup backup names the card folder {name}, which is not a plain card folder.")));
+        }
+        Ok(self.dir.join(name))
     }
 
     /// Opens `setup.json` and checks every part it names: the flash backup's image checksum,
-    /// each card file's checksum, and that each card path stays in a setup folder.
+    /// the settings file's and each card file's checksum, and that each card path stays in a
+    /// setup folder.
     pub fn open(manifest_path: &Path) -> Result<Self> {
         let manifest: Manifest = serde_json::from_slice(&std::fs::read(manifest_path)?).map_err(Error::Manifest)?;
         let dir = manifest_path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let setup = SetupBackup { dir, manifest };
         setup.flash()?.load_verified_image()?;
+        if let Some(path) = setup.settings() {
+            let bytes = std::fs::read(&path)?;
+            if setup.manifest.settings_sha256.as_deref() != Some(sha256(&bytes).as_str()) {
+                return Err(Error::Refused("settings.json in the setup backup is damaged: its checksum does not match.".into()));
+            }
+        }
+        let cards = setup.card_dir()?;
         for file in &setup.manifest.card {
             check_card_path(&file.path)?;
-            let bytes = std::fs::read(setup.dir.join("card").join(&file.path))?;
+            let bytes = std::fs::read(cards.join(&file.path))?;
             if sha256(&bytes) != file.sha256 {
                 return Err(Error::Refused(format!("{} in the setup backup is damaged: its checksum does not match.", file.path)));
             }
@@ -133,36 +183,45 @@ impl SetupBackup {
 
     pub fn add_settings(&mut self, settings: &SettingsBackup) -> Result<()> {
         let json = serde_json::to_vec_pretty(settings).map_err(Error::Manifest)?;
-        std::fs::write(self.dir.join(SETTINGS), json)?;
+        write_atomic(&self.dir.join(SETTINGS), &json)?;
         self.manifest.settings = Some(SETTINGS.into());
+        self.manifest.settings_sha256 = Some(sha256(&json));
         self.save()
     }
 
     /// Copies the card's setup folders into the backup and reads each copy back. Hidden files,
     /// such as macOS's `._` files, are left out.
     pub fn add_card(&mut self, card: &Path) -> Result<usize> {
+        // A card pulled out after it was chosen would otherwise read as a card with no setup.
+        if !card.is_dir() {
+            return Err(Error::Refused(format!("The card at {} is not mounted. Connect it again and choose it.", card.display())));
+        }
         let mut files = Vec::new();
         for folder in CARD_FOLDERS {
             collect(card, Path::new(folder), &mut files)?;
         }
-        let into = self.dir.join("card");
-        let mut listed = Vec::new();
-        for rel in files {
-            let bytes = std::fs::read(card.join(&rel))?;
-            let to = into.join(&rel);
-            std::fs::create_dir_all(to.parent().unwrap_or(&into))?;
-            std::fs::write(&to, &bytes)?;
-            let sum = sha256(&bytes);
-            if sha256(&std::fs::read(&to)?) != sum {
-                return Err(Error::Refused(format!("{} did not read back the same from the backup folder.", rel.display())));
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let name = format!("card-{stamp}");
+        let into = self.dir.join(&name);
+        let listed = match copy_card(card, &files, &into) {
+            Ok(listed) => listed,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&into);
+                return Err(e);
             }
-            let path = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-            listed.push(CardFile { path, len: bytes.len() as u64, sha256: sum });
+        };
+        let old = self.card_dir().ok();
+        let before = (std::mem::replace(&mut self.manifest.card_dir, name), std::mem::replace(&mut self.manifest.card, listed));
+        if let Err(e) = self.save() {
+            (self.manifest.card_dir, self.manifest.card) = before;
+            let _ = std::fs::remove_dir_all(&into);
+            return Err(e);
         }
-        let count = listed.len();
-        self.manifest.card = listed;
-        self.save()?;
-        Ok(count)
+        // The new snapshot is committed; the old one is only clutter now.
+        if let Some(old) = old.filter(|old| *old != into) {
+            let _ = std::fs::remove_dir_all(old);
+        }
+        Ok(self.manifest.card.len())
     }
 
     /// What a card restore writes, for the confirmation sheet: the files and the ones it
@@ -172,7 +231,7 @@ impl SetupBackup {
         for file in &self.manifest.card {
             let rel = check_card_path(&file.path)?;
             plan.bytes += file.len;
-            if card.join(&rel).is_file() {
+            if card_target(card, &rel)?.is_file() {
                 plan.replaces.push(file.path.clone());
             }
         }
@@ -183,19 +242,18 @@ impl SetupBackup {
     /// Writes the backed-up card files to the card and reads each back. Files the backup does
     /// not hold stay on the card. The caller must have asked the user first.
     pub fn restore_card(&self, card: &Path) -> Result<usize> {
+        let cards = self.card_dir()?;
         for file in &self.manifest.card {
             let rel = check_card_path(&file.path)?;
-            let bytes = std::fs::read(self.dir.join("card").join(&rel))?;
+            let bytes = std::fs::read(cards.join(&rel))?;
             if sha256(&bytes) != file.sha256 {
                 return Err(Error::Refused(format!("{} in the setup backup is damaged: its checksum does not match.", file.path)));
             }
-            let to = card.join(&rel);
+            let to = card_target(card, &rel)?;
             std::fs::create_dir_all(to.parent().unwrap_or(card))?;
-            // Write beside and rename, so a pulled cable leaves the old file or the new one.
-            let mut part = to.clone().into_os_string();
-            part.push(".part");
-            std::fs::write(&part, &bytes)?;
-            std::fs::rename(&part, &to)?;
+            // Check again: the folders now exist, and none of them may be a link.
+            card_target(card, &rel)?;
+            write_new_then_rename(&to, &bytes)?;
             if sha256(&std::fs::read(&to)?) != file.sha256 {
                 return Err(Error::Refused(format!("{} did not read back the same from the card.", file.path)));
             }
@@ -203,6 +261,46 @@ impl SetupBackup {
         }
         Ok(self.manifest.card.len())
     }
+}
+
+fn copy_card(card: &Path, files: &[PathBuf], into: &Path) -> Result<Vec<CardFile>> {
+    let mut listed = Vec::new();
+    for rel in files {
+        let bytes = std::fs::read(card.join(rel))?;
+        let to = into.join(rel);
+        std::fs::create_dir_all(to.parent().unwrap_or(into))?;
+        std::fs::write(&to, &bytes)?;
+        let sum = sha256(&bytes);
+        if sha256(&std::fs::read(&to)?) != sum {
+            return Err(Error::Refused(format!("{} did not read back the same from the backup folder.", rel.display())));
+        }
+        let path = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+        listed.push(CardFile { path, len: bytes.len() as u64, sha256: sum });
+    }
+    Ok(listed)
+}
+
+/// Writes into a new temporary file beside `to`, then renames it over `to`, so a pulled cable
+/// leaves the old file or the new one. The temporary name is new each time and created only if
+/// absent, so no other file on the card is touched.
+fn write_new_then_rename(to: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut attempt = 0u32;
+    let (tmp, mut out) = loop {
+        let tmp = to.with_file_name(format!(".{name}.xteink-{}-{attempt}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(out) => break (tmp, out),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => attempt += 1,
+            Err(e) => return Err(e.into()),
+        }
+    };
+    let written = out.write_all(bytes).and_then(|()| out.sync_all()).and_then(|()| std::fs::rename(&tmp, to));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -247,7 +345,15 @@ mod tests {
     fn setup(dir: &Path) -> SetupBackup {
         SetupBackup {
             dir: dir.to_path_buf(),
-            manifest: Manifest { created_unix: 1, mac: "aa:bb".into(), flash: "x.json".into(), settings: None, card: Vec::new() },
+            manifest: Manifest {
+                created_unix: 1,
+                mac: "aa:bb".into(),
+                flash: "x.json".into(),
+                settings: None,
+                settings_sha256: None,
+                card_dir: first_card_dir(),
+                card: Vec::new(),
+            },
         }
     }
 
@@ -294,6 +400,24 @@ mod tests {
         assert_eq!(opened.flash().unwrap().load_verified_image().unwrap(), vec![7; 64]);
         assert_eq!(opened.manifest.card.len(), 1);
 
+        // A changed settings file is refused like a changed card file.
+        let settings = crate::web::SettingsBackup {
+            taken_at: 1,
+            status: serde_json::from_value(serde_json::json!({"version":"2.1.0","mode":"STA","device":"X4"})).unwrap(),
+            settings: Vec::new(),
+            networks: Vec::new(),
+        };
+        let mut opened = opened;
+        opened.add_settings(&settings).unwrap();
+        assert!(SetupBackup::open(&backup.dir.join(MANIFEST)).is_ok());
+        std::fs::write(backup.dir.join(SETTINGS), b"{}").unwrap();
+        assert!(SetupBackup::open(&backup.dir.join(MANIFEST)).is_err());
+        opened.add_settings(&settings).unwrap();
+
+        // A card that is gone keeps the earlier snapshot, and the backup still opens.
+        assert!(opened.add_card(&card.path().join("ejected")).is_err());
+        assert_eq!(SetupBackup::open(&backup.dir.join(MANIFEST)).unwrap().manifest.card.len(), 1);
+
         let copy = opened.flash().unwrap().image_path();
         std::fs::write(copy, [8; 64]).unwrap();
         assert!(SetupBackup::open(&backup.dir.join(MANIFEST)).is_err());
@@ -314,12 +438,35 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_leaves_unlisted_files_and_refuses_links() {
+        let (old, store, new, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        write(old.path(), "fonts/a.ttf", b"font");
+        let mut backup = setup(store.path());
+        backup.add_card(old.path()).unwrap();
+
+        // A file named like a temporary copy is the user's, not the app's.
+        write(new.path(), "fonts/a.ttf.part", b"mine");
+        backup.restore_card(new.path()).unwrap();
+        assert_eq!(std::fs::read(new.path().join("fonts/a.ttf.part")).unwrap(), b"mine");
+        assert_eq!(std::fs::read_dir(new.path().join("fonts")).unwrap().count(), 2);
+
+        #[cfg(unix)]
+        {
+            let linked = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(outside.path(), linked.path().join("fonts")).unwrap();
+            assert!(backup.plan_card_restore(linked.path()).is_err());
+            assert!(backup.restore_card(linked.path()).is_err());
+            assert!(!outside.path().join("a.ttf").exists());
+        }
+    }
+
+    #[test]
     fn refuses_a_damaged_card_file_before_writing_it() {
         let (old, store, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         write(old.path(), "sleep/cat.bmp", b"image");
         let mut backup = setup(store.path());
         backup.add_card(old.path()).unwrap();
-        std::fs::write(store.path().join("card/sleep/cat.bmp"), b"changed").unwrap();
+        std::fs::write(backup.card_dir().unwrap().join("sleep/cat.bmp"), b"changed").unwrap();
         assert!(backup.restore_card(new.path()).is_err());
         assert!(!new.path().join("sleep/cat.bmp").exists());
     }
