@@ -16,3 +16,5 @@ serde_json = "1"
 name = "XTEINK Desktop"
 id = "io.github.jellydn.xteink-desktop"
 category = "public.app-category.utilities"
+# Copied into the app unchanged. scripts/make-app-icon.sh makes it from assets/icon-1024.png.
+icon = "assets/AppIcon.icns"
