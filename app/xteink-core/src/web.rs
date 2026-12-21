@@ -253,25 +253,39 @@ pub struct Restored {
     pub missing_networks: Vec<String>,
 }
 
-/// Writes the backup's settings that differ, then reads them back. A second round catches a
-/// setting whose options depend on another one, such as the font size on the chosen font. The
-/// caller must have asked the user first.
-pub fn restore(reader: &Reader, backup: &SettingsBackup) -> Result<Restored> {
+/// Refuses a backup from another kind of reader: X3 and X4 settings share keys whose values mean
+/// different things.
+pub fn check_restore_target(backup: &SettingsBackup, reader: &Status) -> Result<()> {
+    if backup.status.device != reader.device {
+        return Err(Error::Refused(format!(
+            "The backup is from a CrossInk {} reader, and this one is {}. Restore only to the same kind of reader.",
+            backup.status.device, reader.device
+        )));
+    }
+    Ok(())
+}
+
+/// Writes the changes in `confirmed`, the plan the user saw, then reads them back. A second
+/// round catches a setting whose options depend on another one, such as the font size on the
+/// chosen font; it writes only keys that `confirmed` holds, so nothing unseen is written.
+pub fn restore(reader: &Reader, backup: &SettingsBackup, confirmed: &Plan) -> Result<Restored> {
+    check_restore_target(backup, &reader.status()?)?;
+    let mut pending = confirmed.changes.clone();
     let mut written = 0;
-    let mut plan = plan_restore(&backup.settings, &reader.settings()?);
     for _ in 0..2 {
-        if plan.changes.is_empty() {
+        if pending.is_empty() {
             break;
         }
-        reader.apply(&plan.changes)?;
-        written += plan.changes.len();
-        plan = plan_restore(&backup.settings, &reader.settings()?);
+        reader.apply(&pending)?;
+        written += pending.len();
+        pending = plan_restore(&backup.settings, &reader.settings()?).changes;
+        pending.retain(|key, _| confirmed.changes.contains_key(key));
     }
     let names = reader.networks()?;
     Ok(Restored {
         written,
-        differ: plan.changes.keys().cloned().collect(),
-        skipped: plan.skipped,
+        differ: pending.keys().cloned().collect(),
+        skipped: confirmed.skipped.clone(),
         missing_networks: backup.networks.iter().filter(|ssid| !names.iter().any(|n| &&n.ssid == ssid)).cloned().collect(),
     })
 }
@@ -304,6 +318,14 @@ mod tests {
         let path = backup.save(dir.path()).unwrap();
         assert!(!std::fs::read_to_string(&path).unwrap().contains("192.168.7.42"));
         assert_eq!(SettingsBackup::load(&path).unwrap().status.device, "X4");
+    }
+
+    #[test]
+    fn refuses_a_backup_from_another_kind_of_reader() {
+        let status = |device: &str| -> Status { serde_json::from_value(json!({"version":"2.1.0","mode":"STA","device":device})).unwrap() };
+        let backup = SettingsBackup { taken_at: 1, status: status("X3"), settings: Vec::new(), networks: Vec::new() };
+        assert!(matches!(check_restore_target(&backup, &status("X4")), Err(Error::Refused(_))));
+        assert!(check_restore_target(&backup, &status("X3")).is_ok());
     }
 
     #[test]

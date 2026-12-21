@@ -56,8 +56,9 @@ pub struct State {
     host: TextEdit,
     ssid: TextEdit,
     password: TextEdit,
-    /// What the reader's web server said last: its status and saved networks.
-    web: Option<(web::Status, Vec<Network>)>,
+    /// The reader that the last Connect reached. Every later Wi-Fi job goes to its host, so a
+    /// confirmation sheet always names the reader that the job writes to.
+    web: Option<Connected>,
     /// A settings restore and what it would change, waiting for the user to confirm it.
     settings_restore: Option<(SettingsBackup, Plan)>,
     /// A Wi-Fi network change waiting for the user to confirm it.
@@ -77,6 +78,13 @@ pub struct Catalog {
     collection: Collection,
     /// `None` while the list loads.
     packages: Option<Result<Vec<Package>, String>>,
+}
+
+pub struct Connected {
+    /// The address typed in the form when Connect ran.
+    host: String,
+    status: web::Status,
+    networks: Vec<Network>,
 }
 
 pub enum WifiChange {
@@ -117,9 +125,9 @@ enum Event {
     /// The folder a catalog package was unpacked into.
     Downloaded(Collection, Result<PathBuf, String>),
     /// The reader's web status and saved networks.
-    Web(Result<(web::Status, Vec<Network>), String>),
+    Web(Result<Connected, String>),
     /// A saved or removed network, with what to tell the user, and the list read again after it.
-    WifiChanged(String, Result<(web::Status, Vec<Network>), String>),
+    WifiChanged(String, Result<Connected, String>),
     SettingsSaved(Result<PathBuf, String>),
     /// A settings backup and the changes it would make, ready for the confirmation sheet.
     SettingsPlanned(Result<(SettingsBackup, Plan), String>),
@@ -418,23 +426,33 @@ impl State {
         });
     }
 
-    /// Runs a job against the reader's web server at the address in the form.
-    fn spawn_web(&mut self, what: &'static str, job: impl FnOnce(Reader, PathBuf) -> Event + Send + 'static) {
-        match Reader::new(&self.host.text) {
+    /// Runs a job against the reader's web server at `host`.
+    fn spawn_web(&mut self, host: String, what: &'static str, job: impl FnOnce(Reader, String, PathBuf) -> Event + Send + 'static) {
+        match Reader::new(&host) {
             Ok(reader) => {
                 let library = self.library.clone();
-                self.spawn_job(what, "Keep File Transfer open on the reader until this finishes.", move |_| job(reader, library));
+                self.spawn_job(what, "Keep File Transfer open on the reader until this finishes.", move |_| job(reader, host, library));
             }
             Err(e) => self.notice = Some(Notice::Error(e.to_string())),
         }
     }
 
+    /// Runs a job against the reader that the last Connect reached, not the address in the form,
+    /// which the user can edit after Connect.
+    fn spawn_connected(&mut self, what: &'static str, job: impl FnOnce(Reader, String, PathBuf) -> Event + Send + 'static) {
+        if let Some(host) = self.web.as_ref().map(|c| c.host.clone()) {
+            self.spawn_web(host, what, job);
+        }
+    }
+
+    /// The only Wi-Fi job that reads the address field.
     fn connect_web(&mut self) {
-        self.spawn_web("Connecting to the reader over Wi-Fi", |reader, _| Event::Web(read_web(&reader)));
+        let host = self.host.text.trim().to_string();
+        self.spawn_web(host, "Connecting to the reader over Wi-Fi", |reader, host, _| Event::Web(read_web(&reader, host)));
     }
 
     fn back_up_settings(&mut self) {
-        self.spawn_web("Backing up settings", |reader, library| {
+        self.spawn_connected("Backing up settings", |reader, _, library| {
             let result = SettingsBackup::take(&reader).and_then(|backup| backup.save(&library));
             Event::SettingsSaved(result.map_err(|e| e.to_string()))
         });
@@ -450,10 +468,12 @@ impl State {
         }
         .filter("Settings backup", &["json"]);
         tx.open_file(options, |s: &mut State, answer, _| match answer {
-            Ok(Some(path)) => s.spawn_web("Comparing settings", move |reader, _| {
-                let planned = SettingsBackup::load(&path)
-                    .and_then(|backup| Ok((web::plan_restore(&backup.settings, &reader.settings()?), backup)))
-                    .map(|(plan, backup)| (backup, plan));
+            Ok(Some(path)) => s.spawn_connected("Comparing settings", move |reader, _, _| {
+                let planned = SettingsBackup::load(&path).and_then(|backup| {
+                    web::check_restore_target(&backup, &reader.status()?)?;
+                    let plan = web::plan_restore(&backup.settings, &reader.settings()?);
+                    Ok((backup, plan))
+                });
                 Event::SettingsPlanned(planned.map_err(|e| e.to_string()))
             }),
             Ok(None) => {}
@@ -463,9 +483,9 @@ impl State {
 
     /// Called only from the settings restore sheet's button.
     fn settings_restore_confirmed(&mut self) {
-        let Some((backup, _)) = self.settings_restore.take() else { return };
-        self.spawn_web("Restoring settings", move |reader, _| {
-            Event::SettingsRestored(web::restore(&reader, &backup).map_err(|e| e.to_string()))
+        let Some((backup, plan)) = self.settings_restore.take() else { return };
+        self.spawn_connected("Restoring settings", move |reader, _, _| {
+            Event::SettingsRestored(web::restore(&reader, &backup, &plan).map_err(|e| e.to_string()))
         });
     }
 
@@ -477,7 +497,7 @@ impl State {
             self.notice = Some(Notice::Error("Type the network name first.".into()));
             return;
         }
-        let index = self.web.as_ref().and_then(|(_, nets)| nets.iter().find(|n| n.ssid == ssid)).map(|n| n.index);
+        let index = self.web.as_ref().and_then(|c| c.networks.iter().find(|n| n.ssid == ssid)).map(|n| n.index);
         let typed = self.password.text.clone();
         let password = if typed.is_empty() && index.is_some() { None } else { Some(typed) };
         self.wifi_change = Some(WifiChange::Save { ssid, password, index });
@@ -488,14 +508,14 @@ impl State {
         let Some(change) = self.wifi_change.take() else { return };
         self.ssid.text.clear();
         self.password.text.clear();
-        self.spawn_web("Changing the reader's Wi-Fi networks", move |reader, _| {
+        self.spawn_connected("Changing the reader's Wi-Fi networks", move |reader, host, _| {
             let (written, done) = match &change {
                 WifiChange::Save { ssid, password, index } => {
                     (reader.save_network(ssid, password.as_deref(), *index), format!("Network \"{ssid}\" saved on the reader."))
                 }
                 WifiChange::Delete { ssid, index } => (reader.delete_network(*index), format!("Network \"{ssid}\" removed from the reader.")),
             };
-            Event::WifiChanged(done, written.map_err(|e| e.to_string()).and_then(|()| read_web(&reader)))
+            Event::WifiChanged(done, written.map_err(|e| e.to_string()).and_then(|()| read_web(&reader, host)))
         });
     }
 
@@ -588,8 +608,10 @@ impl State {
     }
 }
 
-fn read_web(reader: &Reader) -> Result<(web::Status, Vec<Network>), String> {
-    Ok((reader.status().map_err(|e| e.to_string())?, reader.networks().map_err(|e| e.to_string())?))
+fn read_web(reader: &Reader, host: String) -> Result<Connected, String> {
+    let status = reader.status().map_err(|e| e.to_string())?;
+    let networks = reader.networks().map_err(|e| e.to_string())?;
+    Ok(Connected { host, status, networks })
 }
 
 fn restored_notice(done: &Restored) -> Notice {

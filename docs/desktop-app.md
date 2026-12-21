@@ -293,6 +293,8 @@ Stock firmware and CrossPoint builds without this API are not supported here.
    For the hotspot, join it on the Mac.
 2. Type the address that the reader shows, or keep `crosspoint.local`, and click **Connect**.
    The card shows the CrossInk version, the mode and the saved networks.
+   All later actions go to the address that **Connect** used. If you change the address,
+   click **Connect** again.
 3. Choose what to do:
    - **Save network…** adds the network typed in the form. If the reader already has that name,
      the app updates it, and an empty password field keeps the saved password. A sheet shows
@@ -302,8 +304,8 @@ Stock firmware and CrossPoint builds without this API are not supported here.
      `<backup folder>/settings/crossink-settings-<time>.json`. It writes nothing to the reader.
    - **Restore settings…** opens a settings backup and compares it with the reader. The sheet
      lists the settings that differ and the ones it cannot restore. Nothing is written until you
-     click **Write settings**. The sheet refuses a backup from another kind of reader (X3 or X4,
-     as CrossInk reports it).
+     click **Write settings**. The app refuses a backup from another kind of reader (X3 or X4,
+     as CrossInk reports it), and checks this again just before it writes.
 
 Limits that come from CrossInk's API:
 
@@ -314,8 +316,9 @@ Limits that come from CrossInk's API:
 - **An option is sent as its position in the reader's current list.** The font list grows with
   the SD-card fonts, so the backup keeps each option's name, and the restore looks the name up
   again. A font that is no longer on the card is reported and not restored.
-- The font size list depends on the chosen font. The restore writes, reads back, and writes once
-  more if a setting still differs, then reports anything that is still different.
+- The font size list depends on the chosen font. The restore writes the settings on the sheet,
+  reads them back, and writes once more if one of them still differs. It never writes a setting
+  that the sheet did not list. Then it reports anything that is still different.
 
 Tested on the X4 Classic with CrossInk 2.1.0 RC-2 on 2026-12-21: connect, settings backup,
 restore of two changed settings, and adding and removing a test network all passed (see

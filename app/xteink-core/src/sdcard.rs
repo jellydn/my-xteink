@@ -78,12 +78,19 @@ pub struct Install {
     pub files: Vec<(String, Source)>,
     /// What already on the card this replaces or hides, for the confirmation sheet.
     pub replaces: Option<String>,
-    /// The install owns `dest`, so [`apply`] removes files there that it did not write. False
-    /// for shared folders, such as the sleep folder or stock's flat `fonts` folder.
-    pub owns_folder: bool,
+    /// The firmware this was planned for. The confirmation sheet describes this plan, not the
+    /// firmware the UI shows now.
+    pub target: Target,
 }
 
 impl Install {
+    /// Whether the install owns `dest`, so [`apply`] removes files there that it did not write.
+    /// CrossInk gives each font family and dictionary its own folder. The sleep folder and
+    /// stock's flat folders are shared.
+    pub fn owns_folder(&self) -> bool {
+        self.target == Target::CrossInk && self.kind != Kind::SleepImage
+    }
+
     pub fn bytes(&self) -> u64 {
         self.files
             .iter()
@@ -200,7 +207,7 @@ pub fn plan_font(root: &Path, family: &Path, model: Option<Model>, target: Targe
         files: fonts.into_iter().map(|p| (folder_name(&p).unwrap(), Source::File(p))).collect(),
         name,
         replaces,
-        owns_folder: true,
+        target: Target::CrossInk,
     })
 }
 
@@ -230,7 +237,7 @@ fn plan_stock_font(root: &Path, family: &Path, model: Option<Model>) -> Result<I
     let files: Vec<(String, Source)> = fonts.into_iter().map(|p| (folder_name(&p).unwrap(), Source::File(p))).collect();
     let same: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).filter(|n| root.join(&dest).join(n).is_file()).collect();
     let replaces = (!same.is_empty()).then(|| format!("the font files {} in fonts", same.join(", ")));
-    Ok(Install { kind: Kind::Font, name, dest, files, replaces, owns_folder: false })
+    Ok(Install { kind: Kind::Font, name, dest, files, replaces, target: Target::Stock })
 }
 
 /// For CrossInk, a StarDict folder: one uncompressed `.idx` and a `.dict` or `.dict.dz` with
@@ -276,7 +283,7 @@ pub fn plan_dictionary(root: &Path, source: &Path, target: Target) -> Result<Ins
         dest,
         files: files.into_iter().filter(|p| folder_name(p).unwrap().starts_with(stem)).map(|p| (folder_name(&p).unwrap(), Source::File(p))).collect(),
         replaces,
-        owns_folder: true,
+        target: Target::CrossInk,
     })
 }
 
@@ -304,7 +311,7 @@ fn plan_stock_dictionary(root: &Path, zip_path: &Path) -> Result<Install> {
     }
     let dest = PathBuf::from("dictionaries");
     let replaces = root.join(&dest).join(&name).is_file().then(|| format!("dictionaries/{name}"));
-    Ok(Install { kind: Kind::Dictionary, files: vec![(name.clone(), Source::File(zip_path.to_path_buf()))], name, dest, replaces, owns_folder: false })
+    Ok(Install { kind: Kind::Dictionary, files: vec![(name.clone(), Source::File(zip_path.to_path_buf()))], name, dest, replaces, target: Target::Stock })
 }
 
 /// Any PNG or JPEG, converted to a 480×800 grayscale BMP. The image fits inside white borders,
@@ -325,7 +332,7 @@ pub fn plan_sleep_image(root: &Path, image: &Path, target: Target) -> Result<Ins
     let stem = image.file_stem().map_or("sleep".into(), |s| s.to_string_lossy().into_owned());
     let file = format!("{stem}.bmp");
     let replaces = root.join(&dest).join(&file).is_file().then(|| format!("{}/{file}", dest.display()));
-    Ok(Install { kind: Kind::SleepImage, name: file.clone(), dest, files: vec![(file, Source::Bytes(bmp))], replaces, owns_folder: false })
+    Ok(Install { kind: Kind::SleepImage, name: file.clone(), dest, files: vec![(file, Source::Bytes(bmp))], replaces, target })
 }
 
 fn fit(src: &image::GrayImage) -> image::GrayImage {
@@ -403,7 +410,7 @@ pub fn apply(root: &Path, install: &Install) -> Result<()> {
         }
         remove_apple_double(&dir.join(name))?;
     }
-    if install.owns_folder {
+    if install.owns_folder() {
         for old in files_in(&dir)? {
             if !install.files.iter().any(|(name, _)| old.file_name().is_some_and(|n| n == name.as_str())) {
                 std::fs::remove_file(old)?;
