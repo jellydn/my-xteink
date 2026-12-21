@@ -65,6 +65,9 @@ pub struct State {
     waker: Option<Waker>,
     /// When `poll` next checks the port list or a running job, in `poll`'s clock seconds.
     next_tick: f64,
+    /// Whether the 2 s check may replace the port list. Headless scenes turn it off, so the real
+    /// scan does not replace their made-up ports and device.
+    follow_ports: bool,
 }
 
 pub struct Catalog {
@@ -143,6 +146,7 @@ impl State {
             sender,
             waker: None,
             next_tick: 0.0,
+            follow_ports: true,
         };
         state.rescan();
         state
@@ -170,6 +174,9 @@ impl State {
     /// comes and goes: stock firmware turns the port off, and a reset re-creates it. The chosen
     /// port, model and device facts stay while that port stays. Returns whether the list changed.
     fn refresh_ports(&mut self) -> bool {
+        if !self.follow_ports {
+            return false;
+        }
         let Ok(found) = ports::scan() else { return false };
         if found.iter().map(|p| &p.name).eq(self.ports.iter().map(|p| &p.name)) {
             return false;
