@@ -14,8 +14,10 @@ and Install firmware (CrossInk RC-2) all worked; see the
 backup and Full flash to stock also worked; see the [round trip](../experiments/x4c-stock-roundtrip.md)
 and the [full flash](../experiments/x4c-stock-fullflash.md). The SD-card font, dictionary and
 sleep image installs worked in both the CrossInk and the stock layout on 2026-12-21; see the
-[SD-card record](../experiments/x4c-sd-card-installs.md). **The guided setup and the whole-setup
-backup are not yet tested on a reader, and nothing is tested on an X4 or X4 Pro.** Record the date and result of
+[SD-card record](../experiments/x4c-sd-card-installs.md). The guided CrossInk setup and the
+whole-setup backup and restore worked on the same reader; see the
+[guided setup record](../experiments/x4c-guided-setup.md). **The guided CrossPoint and stock flows
+are not tested on a reader, and nothing is tested on an X4 or X4 Pro.** Record the date and result of
 each first run in `experiments/`.
 
 ## Build and run
@@ -155,7 +157,7 @@ anything. Restore in this order; each part asks first:
 
 A restore writes only under the setup folders. It refuses a `setup.json` that names any other
 path, because setup backups are files people share. A setup backup holds settings such as the
-device name; keep it private.
+device name, and the names (SSIDs) of the saved Wi-Fi networks, but no passwords; keep it private.
 
 ## Use it
 
