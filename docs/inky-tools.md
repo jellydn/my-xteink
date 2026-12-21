@@ -29,6 +29,12 @@ including the X4 Classic. The tabs are:
      is a computer-only shortcut.
 3. Open the book and compare page turns on a heavy EPUB before and after.
 
+**Sync caveat:** BookOrbit matches books by a partial-MD5 file hash (see
+[firmware-presets.md](firmware-presets.md)). An optimised EPUB has a different
+hash from the original on the server, so progress sync may stop recognising the
+book. Keep the original on BookOrbit and the device, or accept that an optimised
+copy is a separate book.
+
 The optimizer is most useful for books with large images, broken covers or
 split chapters — exactly the files that make a small device feel slow. It is
 not a substitute for keeping folders modest so the library index can settle.

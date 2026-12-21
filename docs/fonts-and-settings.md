@@ -19,7 +19,9 @@ on a 480×800 panel where aliasing artifacts are a known issue
 | Anti-aliasing | On; turn off only if artifacts build up | On | On |
 
 The Bitter row matches the stated X4C preference: Bitter 500 at 115% line
-spacing. These are starting points; the font picker previews changes live.
+spacing. A later firmware-specific survey in [firmware-presets.md](firmware-presets.md)
+puts Bitter 13 pt on CrossInk and Literata 14 pt on CrossPoint; treat both as
+starting points, since the font picker previews changes live.
 
 ## How to install
 

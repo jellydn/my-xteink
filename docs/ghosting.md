@@ -40,8 +40,12 @@ may be a driver/waveform difference on this particular unit.
    before sharing. **Never attach the whole `/.crosspoint` folder**: it holds
    saved Wi-Fi, OPDS and KOReader credentials that are only lightly scrambled,
    plus reading history and clippings.
-3. **Anti-aliasing**: in Reader settings, toggle it off for one session. If the
-   artifacts stop, link the report to #950 rather than opening a duplicate.
+3. **Anti-aliasing**: in Reader settings, toggle it off for one session as a
+   diagnostic. If the artifacts stop, link the report to #950 rather than
+   opening a duplicate. Current firmware (CrossPoint 2.1.0 / CrossInk 2.1 RC)
+   supports single-pass AA and the owner's compiled
+   [presets](firmware-presets.md) recommend leaving AA **on** in normal use —
+   disabling it is a test, not the preferred setting.
 4. **Refresh Frequency**: set to 1 temporarily. If that clears it, the waveform
    interval is the factor; note the value you normally use.
 5. Capture a photo of the affected page and record the EPUB source (original or
