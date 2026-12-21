@@ -39,6 +39,13 @@ jobs:
             echo "Release tag must look like v0.1.0, got '$tag'."
             exit 1
           fi
+          # The app compares its Cargo version with the latest tag to offer updates. A tag that
+          # differs would make the new app offer itself as an update again.
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)"
+          if [[ "${tag#v}" != "$cargo_version" ]]; then
+            echo "Tag $tag does not match the version $cargo_version in app/Cargo.toml."
+            exit 1
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 

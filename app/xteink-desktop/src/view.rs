@@ -28,7 +28,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(col().gap(space::S1)
             .child(text("XTEINK X4").font(rune::tok::TextStyle::new(18.0, 600.0)).color(p.t.text))
             .child(text("Backup, restore and firmware install for CrossInk and CrossPoint").font(type_::BODY).color(p.t.text_secondary)))
-        .child(button(p, "rescan", "Rescan", Kind::Plain, s.busy.is_none(), |s: &mut State, _| s.rescan()));
+        .child(row().gap(space::S2)
+            .child(button(p, "check-update", "Check for updates", Kind::Plain, true, |s: &mut State, _| s.check_for_updates(true)))
+            .child(button(p, "rescan", "Rescan", Kind::Plain, s.busy.is_none(), |s: &mut State, _| s.rescan())));
 
     // The cards scroll; the header and the job status stay in view.
     let cards = col().key("cards").w_full().grow(1.0).shrink().gap(space::S3).scroll(ScrollSpec::default())
@@ -40,6 +42,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(guided::whole_card(s, p));
     col().key("root").w_full().h_full().padding(space::S6).gap(space::S3).fill(p.t.bg)
         .child(header)
+        .children(update_banner(s, p))
         .child(cards)
         .children(status(s, p))
         .children(s.confirm.as_ref().map(|chosen| confirm_sheet(s, chosen, p)))
@@ -52,6 +55,34 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(s.settings_restore.as_ref().map(|(backup, plan)| settings_sheet(s, backup, plan, p)))
         .children(s.wifi_change.as_ref().map(|change| wifi_sheet(s, change, p)))
         .children(s.card_restore.as_ref().map(|plan| guided::card_restore_sheet(s, plan, p)))
+}
+
+/// A newer release of the app. Installing waits for a running reader job, and the app restarts
+/// only when the user asks.
+fn update_banner(s: &State, p: Paint) -> Option<El> {
+    let found = s.update.as_ref()?;
+    let idle = s.busy.is_none();
+    let (line, action) = if s.updated {
+        (
+            format!("XTEINK Desktop {} is installed. Restart the app to use it.", found.version),
+            button(p, "restart", "Restart", Kind::Primary, idle, |_: &mut State, tx| tx.relaunch()),
+        )
+    } else {
+        (
+            format!("XTEINK Desktop {} is available. You have {}.", found.version, crate::VERSION),
+            button(p, "install-update", "Install update", Kind::Primary, idle, |s: &mut State, _| s.install_update()),
+        )
+    };
+    let notes = button(p, "release-notes", "What's new", Kind::Plain, true, |s: &mut State, tx| {
+        if let Some(found) = &s.update {
+            let _ = tx.open_url(&found.page);
+        }
+    });
+    Some(row().key("update").role("status").w_full().gap(space::S2).center_y().padding(space::S3).radius(radius::LG)
+        .fill(p.t.card).border(1.0, p.accent)
+        .child(text(line).grow(1.0).shrink().wrap().font(type_::BODY).color(p.t.text))
+        .child(notes)
+        .child(action))
 }
 
 /// CrossInk's web API over Wi-Fi. The reader must show File Transfer, on the same network as
@@ -565,6 +596,15 @@ type Scene = (&'static str, fn(&mut State));
 /// Headless snapshot states with made-up port and device data.
 pub const SCENES: &[Scene] = &[
     ("detected", |s| demo_device(s)),
+    ("update-available", |s| {
+        demo_device(s);
+        s.update = demo_update();
+    }),
+    ("update-installed", |s| {
+        demo_device(s);
+        s.update = demo_update();
+        s.updated = true;
+    }),
     ("setup-crossink", |s| {
         demo_device(s);
         s.card = Some("/Volumes/X4C".into());
@@ -758,6 +798,18 @@ pub const SCENES: &[Scene] = &[
         s.guard = Some(Err("No verified backup of device AA:BB:CC:DD:EE:FF. Back up this device before flashing.".into()));
     }),
 ];
+
+/// A made-up release one minor version ahead, read the way GitHub's answer is.
+fn demo_update() -> Option<xteink_core::update::Update> {
+    let (major, minor) = crate::VERSION.split_once('.').map(|(a, b)| (a, b.split('.').next().unwrap_or("0"))).unwrap_or(("0", "0"));
+    let tag = format!("v{major}.{}.0", minor.parse::<u32>().unwrap_or(0) + 1);
+    let assets: Vec<_> = [format!("XTEINK-Desktop-{}-macos-arm64.zip", &tag[1..]), "SHA256SUMS.txt".into()]
+        .into_iter()
+        .map(|name| serde_json::json!({ "name": name, "browser_download_url": format!("https://github.com/jellydn/my-xteink/releases/download/{tag}/{name}") }))
+        .collect();
+    let body = serde_json::json!({ "tag_name": tag, "html_url": format!("https://github.com/jellydn/my-xteink/releases/tag/{tag}"), "assets": assets });
+    xteink_core::update::parse_latest(crate::VERSION, body.to_string().as_bytes()).ok().flatten()
+}
 
 fn demo_device(s: &mut State) {
     use xteink_core::ports::UsbPortInfo;

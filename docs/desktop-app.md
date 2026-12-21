@@ -53,7 +53,33 @@ bash install.sh --dry-run
 bash install.sh                       # or: --version v0.1.0, --dir /Applications
 ```
 
-Run it again to update. It replaces the installed app; your backups stay in their folder.
+Run it again to update an app older than 0.2.0. Version 0.2.0 and later update themselves (see
+below). An update replaces the installed app; your backups stay in their folder.
+
+## Update the app
+
+At start, the app asks GitHub for this repository's latest release. It says nothing when it is
+offline or has the latest version. **Check for updates** in the header asks again and shows
+the answer. When a newer release exists, a bar under the header shows its version, **What's
+new** (opens the release page) and **Install update**:
+
+1. The app downloads the release's macOS ZIP and `SHA256SUMS.txt`. It stops if the ZIP's SHA-256
+   is not listed, as `install.sh` does.
+2. It unpacks the new app next to the running one, then swaps the two. If the copy fails, the
+   old app stays in place.
+3. The bar then shows **Restart**. The new version runs after the restart.
+
+The update is a job, like a backup: it cannot start while a reader job runs, and no reader job
+can start while it runs. The app does not restart by itself. It must run from its `.app`
+bundle, in a folder you can write to; otherwise use `install.sh`.
+
+The checksum catches a damaged or cut download. It comes from the same release as the ZIP, so it
+does not protect against a release that someone replaced on GitHub. The app has no Developer ID
+and no update signing key that could. The release workflow refuses a tag that differs from the
+version in `app/Cargo.toml`, because the app compares that version with the latest tag.
+
+To test an update without a real release, point the app at another release API with
+`XTEINK_RELEASE_API` (it uses `<api>/latest`), as for `install.sh`.
 
 ## Install a release by hand (Phase 6)
 
@@ -490,7 +516,7 @@ device MAC, your Wi-Fi credentials and other settings, and may hold book data.
 
 | Crate | Role |
 | --- | --- |
-| `xteink-core` | No UI. `ports`: USB serial scan and VID/PID match. `device`: espflash session (info, read, write, device-side MD5). `backup`: manifest, verification, restore target check, flashing guard. `firmware`: OTA install. `stock`: XTEINK stock image download and app extraction. `catalog`: Inky downloads. `sdcard`: font, dictionary and sleep-image installs. |
+| `xteink-core` | No UI. `ports`: USB serial scan and VID/PID match. `device`: espflash session (info, read, write, device-side MD5). `backup`: manifest, verification, restore target check, flashing guard. `firmware`: OTA install. `stock`: XTEINK stock image download and app extraction. `catalog`: Inky downloads. `sdcard`: font, dictionary and sleep-image installs. `web`: CrossInk over Wi-Fi. `setup`: guided setup steps. `setup_backup`: whole-setup backup. `update`: the app's own updates. |
 | `xteink-desktop` | Rune window. Device work runs on a worker thread and reports progress to the UI thread. |
 
 ## Check the UI without a device
@@ -504,10 +530,10 @@ cargo run -p xteink-desktop -- --scene detected --snap target/detected.png
 cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 ```
 
-Scenes: `detected`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
+Scenes: `detected`, `setup-crossink`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
 `confirm-install`, `confirm-stock`, `stock-mismatch`, `confirm-full-flash`, `confirm-repartition`,
 `pick-model`, `wrong-model`, `sd-card`, `sd-card-stock`, `confirm-stock-dictionary`, `inky-catalog`, `confirm-dictionary`, `wifi`,
-`confirm-settings-restore`, `confirm-wifi`.
+`confirm-settings-restore`, `confirm-wifi`, `update-available`, `update-installed`.
 
 To test the port list as a device is plugged in and unplugged, keep the window visible on an
 unlocked screen. Rune still runs the 2-second port check while the window is covered, minimised

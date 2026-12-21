@@ -2326,7 +2326,7 @@ dependencies = [
 
 [[package]]
 name = "xteink-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crc32fast",
  "esp-idf-part",
@@ -2344,7 +2344,7 @@ dependencies = [
 
 [[package]]
 name = "xteink-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rune",
  "serde_json",

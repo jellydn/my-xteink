@@ -1,5 +1,6 @@
 //! XTEINK X4 desktop app: find the reader, read its chip info, back up and restore its flash,
-//! install firmware, and reach CrossInk over Wi-Fi for its networks and settings.
+//! install firmware, and reach CrossInk over Wi-Fi for its networks and settings. It also
+//! updates itself from the repository's GitHub releases.
 //!
 //! Device work blocks for minutes, so it runs on a worker thread that sends [`Event`]s back;
 //! `poll` applies them on the UI thread.
@@ -23,6 +24,7 @@ use xteink_core::sdcard::{self, Install, Kind, Target};
 use xteink_core::setup::{Flow, Step};
 use xteink_core::setup_backup::{CardPlan, SetupBackup};
 use xteink_core::stock;
+use xteink_core::update::{self, Update};
 use xteink_core::web::{self, Network, Plan, Reader, Restored, SettingsBackup};
 
 pub struct State {
@@ -81,6 +83,10 @@ pub struct State {
     /// A whole-setup card restore waiting for the user to confirm it.
     card_restore: Option<CardPlan>,
     notice: Option<Notice>,
+    /// A newer release of this app, found at start or by Check for updates.
+    update: Option<Update>,
+    /// The update is in place of the old app and runs after a restart.
+    updated: bool,
     events: Receiver<Event>,
     sender: Sender<Event>,
     waker: Option<Waker>,
@@ -119,6 +125,9 @@ struct Busy {
 }
 
 const CABLE: &str = "Keep the cable connected until this finishes.";
+
+/// The running version. The release workflow refuses a tag that differs from it.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
@@ -160,6 +169,9 @@ enum Event {
     /// A settings backup and the changes it would make, ready for the confirmation sheet.
     SettingsPlanned(Result<(SettingsBackup, Plan), String>),
     SettingsRestored(Result<Restored, String>),
+    /// The latest release, if newer. `true` when the user asked, so "no update" is shown too.
+    UpdateChecked(bool, Result<Option<Update>, String>),
+    Updated(Result<(), String>),
 }
 
 impl State {
@@ -194,6 +206,8 @@ impl State {
             whole: None,
             card_restore: None,
             notice: None,
+            update: None,
+            updated: false,
             events,
             sender,
             waker: None,
@@ -577,16 +591,54 @@ impl State {
         });
     }
 
-    fn apply(&mut self, event: Event) {
-        if let Event::Progress(p) = event {
-            if let Some(busy) = &mut self.busy {
-                busy.progress = Some(p);
+    /// Asks GitHub for the latest release on a thread of its own, not as a job: the check is not
+    /// a reader job, so it must not block one or end one.
+    fn check_for_updates(&mut self, asked: bool) {
+        let api = std::env::var("XTEINK_RELEASE_API").unwrap_or_else(|_| update::RELEASES_API.into());
+        let (sender, waker) = (self.sender.clone(), self.waker.clone());
+        std::thread::spawn(move || {
+            let _ = sender.send(Event::UpdateChecked(asked, update::latest(&api, VERSION).map_err(|e| e.to_string())));
+            if let Some(waker) = &waker {
+                waker();
             }
-            return;
+        });
+    }
+
+    /// A job, so no reader job can start while the app replaces itself.
+    fn install_update(&mut self) {
+        let Some(found) = self.update.clone() else { return };
+        self.spawn_job("Downloading and installing the update", "", move |_| {
+            let Some(app) = update::running_app() else {
+                return Event::Updated(Err("This copy does not run from an app bundle. Install the update with install.sh.".into()));
+            };
+            Event::Updated(update::download(&found).and_then(|zip| update::install(&zip, &app)).map_err(|e| e.to_string()))
+        });
+    }
+
+    fn apply(&mut self, event: Event) {
+        match event {
+            Event::Progress(p) => {
+                if let Some(busy) = &mut self.busy {
+                    busy.progress = Some(p);
+                }
+                return;
+            }
+            Event::UpdateChecked(asked, result) => {
+                match result {
+                    Ok(Some(found)) => self.update = Some(found),
+                    Ok(None) if asked => self.notice = Some(Notice::Ok(format!("XTEINK Desktop {VERSION} is the latest version."))),
+                    Err(e) if asked => self.notice = Some(Notice::Error(e)),
+                    // At start, an offline computer or GitHub's rate limit is not worth a message.
+                    _ => {}
+                }
+                return;
+            }
+            _ => {}
         }
         self.busy = None;
         match event {
-            Event::Progress(_) => {}
+            Event::Progress(_) | Event::UpdateChecked(..) => {}
+            Event::Updated(Ok(())) => self.updated = true,
             Event::Info(Ok((info, guard))) => {
                 self.model = match info.models() {
                     [only] => Some(*only),
@@ -699,7 +751,8 @@ impl State {
             | Event::SettingsPlanned(Err(e))
             | Event::SettingsRestored(Err(e))
             | Event::Stock(Err(e))
-            | Event::FullFlashed(Err(e)) => {
+            | Event::FullFlashed(Err(e))
+            | Event::Updated(Err(e)) => {
                 self.notice = Some(Notice::Error(e));
             }
         }
@@ -746,7 +799,10 @@ fn read_info(port: &Port, library: &std::path::Path) -> xteink_core::Result<(Dev
 
 fn main() {
     let spec = AppSpec {
-        setup: Some(|s: &mut State, waker| s.waker = Some(waker)),
+        setup: Some(|s: &mut State, waker| {
+            s.waker = Some(waker);
+            s.check_for_updates(false);
+        }),
         poll: Some(|s: &mut State, now, tx| {
             const TICK: WakeKey = WakeKey::new(1);
             let mut changed = false;

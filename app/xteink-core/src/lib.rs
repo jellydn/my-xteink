@@ -11,6 +11,7 @@
 //! - [`web`] reaches CrossInk over Wi-Fi: saved networks, and a settings backup and restore.
 //! - [`setup`] orders the guided setup's steps for each firmware and downloads official releases.
 //! - [`setup_backup`] keeps the whole setup (flash, settings, SD-card setup folders) in one folder.
+//! - [`update`] finds, checks and installs new releases of the desktop app itself.
 
 pub mod backup;
 pub mod catalog;
@@ -21,6 +22,7 @@ pub mod sdcard;
 pub mod setup;
 pub mod setup_backup;
 pub mod stock;
+pub mod update;
 pub mod web;
 
 mod error;
