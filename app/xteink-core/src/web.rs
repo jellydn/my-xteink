@@ -36,7 +36,8 @@ pub struct Status {
     pub mode: String,
     /// `"X3"` or `"X4"`, from CrossInk's hardware detection.
     pub device: String,
-    #[serde(default)]
+    /// Shown in the app, but never written to a backup file: a backup is a file people share.
+    #[serde(default, skip_serializing)]
     pub ip: String,
 }
 
@@ -293,6 +294,16 @@ mod tests {
         .unwrap();
         assert_eq!(items[0].label(), Some("12 pt"));
         assert_eq!(items[1].max, Some(60));
+    }
+
+    #[test]
+    fn a_saved_backup_does_not_hold_the_readers_address() {
+        let status: Status = serde_json::from_value(json!({"version":"2.1.0","mode":"STA","device":"X4","ip":"192.168.7.42"})).unwrap();
+        let backup = SettingsBackup { taken_at: 1, status, settings: Vec::new(), networks: vec!["Home".into()] };
+        let dir = tempfile::tempdir().unwrap();
+        let path = backup.save(dir.path()).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("192.168.7.42"));
+        assert_eq!(SettingsBackup::load(&path).unwrap().status.device, "X4");
     }
 
     #[test]

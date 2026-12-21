@@ -321,8 +321,9 @@ Tested on the X4 Classic with CrossInk 2.1.0 RC-2 on 2026-12-21: connect, settin
 restore of two changed settings, and adding and removing a test network all passed (see
 [the record](../experiments/x4c-phase5-wifi-settings.md)). Right after File Transfer showed its
 address, the reader refused connections for a few minutes, then answered; if **Connect** fails,
-wait a minute and try again. A settings backup holds the reader's IP address, so do not publish
-it. CrossInk 2.1.0 always sends the KOReader password blank.
+wait a minute and try again. A settings backup does not store the reader's IP address, but it
+holds other settings, such as the device name, so keep it private. CrossInk 2.1.0 always sends the
+KOReader password blank.
 
 ## Backup files
 
