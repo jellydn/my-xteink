@@ -1,15 +1,64 @@
+<p align="center">
+  <img src="docs/images/app-icon.png" alt="XTEINK Desktop icon" width="128">
+</p>
+
 # My XTEINK
 
 [![GitHub stars](https://img.shields.io/github/stars/jellydn/my-xteink)](https://github.com/jellydn/my-xteink/stargazers)
+[![Latest release](https://img.shields.io/github/v/release/jellydn/my-xteink)](https://github.com/jellydn/my-xteink/releases/latest)
 
 > My XTEINK setup, firmware, configurations, experiments and lessons learned. #LearnInPublic
 
 Inspired by [Learn in Public](https://learninpublic.org/) and [my-ai-tools](https://github.com/jellydn/my-ai-tools).
 
+## XTEINK Desktop
+
+XTEINK Desktop is a Mac app for XTEINK readers. Connect the reader with a USB-C data cable, and the
+app backs up its flash, installs CrossInk, CrossPoint or XTEINK stock firmware, and copies fonts,
+dictionaries and sleep images to its SD card. Every write or erase shows a confirmation sheet
+first, and the app refuses to flash a reader that has no verified backup.
+
+Install it on an Apple silicon Mac (macOS 13 or later):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jellydn/my-xteink/main/install.sh | bash
+```
+
+The script checks the download against the release's `SHA256SUMS.txt`, then puts the app in
+`~/Applications`. Version 0.2.0 and later update themselves. The full guide is in
+[docs/desktop-app.md](docs/desktop-app.md).
+
+<p align="center">
+  <img src="docs/images/app-guided-setup.png" alt="Guided setup for CrossInk with the backup and firmware steps done" width="420">
+  <img src="docs/images/app-firmware.png" alt="The Firmware card with CrossInk on the Beta channel showing v2.1.0-rc-2 for the X4 Classic" width="420">
+</p>
+
+What it does:
+
+- **Guided setup.** Choose a firmware, and the app lists its steps in order: backup, firmware,
+  fonts, dictionary, sleep image, Wi-Fi and settings. The backup step cannot be skipped.
+- **Full-flash backup and restore.** A `.bin` image with a JSON manifest and SHA-256. A restore
+  checks the reader's MAC first and the flash's MD5 after.
+- **Whole-setup backup.** The flash, the CrossInk settings and the SD card's font, dictionary and
+  sleep-image folders in one folder, which you can restore to a new card.
+- **Firmware install.** In the Firmware card, pick CrossInk, CrossPoint or XTEINK stock and the
+  Stable or Beta (RC) channel, check the version and date for your model, then download and
+  install it. A file you choose works too.
+- **SD card and Wi-Fi.** Fonts and dictionaries from Inky's catalog, sleep images scaled to the
+  panel, and CrossInk's saved networks and settings over Wi-Fi.
+
+Supported readers and firmware. Results apply to the one reader that was tested:
+
+| | CrossInk | CrossPoint | XTEINK stock |
+| --- | --- | --- | --- |
+| X4 Classic (ESP32-S3) | Tested (RC-2, guided setup) | Not tested on a reader | Tested (Licorice full flash, SD card) |
+| X4 (ESP32-C3) | Not tested | Not tested | Not tested |
+| X4 Pro (ESP32-S3) | Not tested | Not tested | Not tested |
+
 ## Current setup
 
 - Device: XTEINK X4 Classic (X4C): ESP32-S3 rev v0.2, 16 MiB flash, UC8179 display controller, USB `303A:1001`. Not USB-locked. First hands-on notes are in [experiments/device-comparison.md](experiments/device-comparison.md).
-- Firmware: stock XT Licorice 20261218. On 2026-12-20 the [desktop app](docs/desktop-app.md) flashed XTEINK's full Licorice 20261124 image, and stock then updated itself over Wi-Fi. CrossInk `2.1.0-4eefdc6-RC` ran before that. Verified full-flash backups of the CrossInk state are kept offline; none holds stock firmware. See the [full flash record](experiments/x4c-stock-fullflash.md).
+- Firmware: CrossInk `2.1.0-4eefdc6-RC` (RC-2), restored from a verified backup on 2026-12-21 after a stock Licorice 20261124 test. Stock Licorice 20261218 (updated over Wi-Fi) ran on 2026-12-20. See the [full flash record](experiments/x4c-stock-fullflash.md) and the [SD-card record](experiments/x4c-sd-card-installs.md). Verified full-flash backups of both states are kept offline.
 - Host: macOS.
 - Reference device: jailbroken Kindle Paperwhite 4, firmware 5.18.1 (comparison only).
 
@@ -33,8 +82,13 @@ Inspired by [Learn in Public](https://learninpublic.org/) and [my-ai-tools](http
 - [x] Research compatible CrossPoint and CrossInk releases.
 - [x] Take a verified full-flash backup before flashing.
 - [x] Test a restore from that backup.
-- [ ] Test firmware, typography, battery and reading performance.
-- [ ] Publish reproducible configuration and backup utilities.
+- [x] Publish backup utilities: XTEINK Desktop [v0.1.0](https://github.com/jellydn/my-xteink/releases/tag/v0.1.0) with the one-line installer.
+- [x] Test CrossInk and stock firmware installs, SD-card installs and the guided CrossInk setup on the X4 Classic.
+- [x] XTEINK Desktop 0.2.0: app icon, self-update, progress for **Add SD card**.
+- [ ] Test the guided CrossPoint and stock flows on a reader.
+- [ ] Test the app on an X4 and an X4 Pro.
+- [ ] Test typography, battery and reading performance.
+- [ ] Publish reproducible reader configurations.
 - [ ] Build a documentation website and contribute upstream.
 
 ## Contributing

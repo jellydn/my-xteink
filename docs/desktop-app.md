@@ -23,7 +23,9 @@ each first run in `experiments/`.
 ## Build and run
 
 Install Rust with [rustup](https://rustup.rs/). On macOS also install the Xcode command line
-tools (`xcode-select --install`).
+tools (`xcode-select --install`). To make the `.app` with `rune bundle`, install full Xcode 26 or
+later: the app icon is an Icon Composer file (`app/xteink-desktop/assets/AppIcon.icon`), and only
+Xcode's `actool` compiles it. `cargo run` needs no Xcode.
 
 ```sh
 cd app

@@ -40,7 +40,7 @@ had one stage per reader mode, and the owner switched modes between stages.
 ## Notes
 
 - A settings backup holds the saved Wi-Fi network names (SSIDs), not their passwords.
-- **Add SD card** showed "starting…" for about 90 s with no progress before it finished.
+- **Add SD card** showed "starting…" for about 90 s with no progress before it finished. Version 0.2.0 shows the bytes copied.
 - Test files: EB Garamond from [octaviopardo/EBGaramond12](https://github.com/octaviopardo/EBGaramond12)
   (SIL OFL 1.1); [wikdict-sv-en](https://download.wikdict.com/dictionaries/stardict/wikdict-sv-en.zip)
   (CC BY-SA 4.0); a 480×800 PNG made for the test.
