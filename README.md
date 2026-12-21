@@ -41,9 +41,10 @@ What it does:
   checks the reader's MAC first and the flash's MD5 after.
 - **Whole-setup backup.** The flash, the CrossInk settings and the SD card's font, dictionary and
   sleep-image folders in one folder, which you can restore to a new card.
-- **Firmware install.** In the Firmware card, pick CrossInk, CrossPoint or XTEINK stock and the
-  Stable or Beta (RC) channel, check the version and date for your model, then download and
-  install it. A file you choose works too.
+- **Firmware install.** In the Firmware card, pick CrossInk, CrossPoint or XTEINK stock, the
+  Stable or Beta (RC) channel and your model, check the version and date, then download and
+  install it. A file you choose works too. The backup is recommended; **Install without
+  backup…** skips it after a danger confirmation.
 - **SD card and Wi-Fi.** Fonts and dictionaries from Inky's catalog, sleep images scaled to the
   panel, and CrossInk's saved networks and settings over Wi-Fi.
 

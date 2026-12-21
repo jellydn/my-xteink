@@ -376,19 +376,21 @@ fn entry_crc(seq: u32) -> u32 {
 }
 
 /// Installs `firmware` on the device on `port` into its inactive OTA slot and returns that slot.
-/// Refuses without a verified backup of this device in `library`, or for another chip or
-/// `model`. The caller must have asked the user first.
+/// Refuses without a verified backup of this device in `library`, unless `safety` is
+/// [`backup::Safety::NoBackup`], and for another chip or `model`. The caller must have asked the
+/// user first.
 pub fn install(
     port: &Port,
     library: &Path,
     firmware: &Firmware,
     model: Model,
     table_choice: TableChoice,
+    safety: backup::Safety,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<u32> {
     // One loader session with a single reset at the end, as crosspoint-tools does.
     Device::session(port, |device| {
-        let backup = backup::require_verified_backup(library, &device.info.mac)?;
+        let backup = backup::backup_for_write(library, &device.info.mac, safety)?;
         check_install(firmware, &device.info, model)?;
         let table = device.read_region(PARTITION_TABLE_OFFSET, PARTITION_TABLE_LEN)?;
         let layout = OtaLayout::parse(&table, device.info.flash_size)?;
@@ -397,7 +399,10 @@ pub fn install(
                 None => None,
                 Some(Repartition { blocked: Some(why), .. }) => return Err(Error::Refused(why)),
                 Some(change) => {
-                    check_backup_is_current(device, &backup, &layout)?;
+                    // Without a backup there is nothing to undo the change with, so nothing to check.
+                    if let Some(backup) = &backup {
+                        check_backup_is_current(device, backup, &layout)?;
+                    }
                     Some((stock, change.erase))
                 }
             },

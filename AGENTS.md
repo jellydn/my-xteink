@@ -25,7 +25,7 @@
 
 ## Safety rules
 
-- Call `xteink_core::backup::require_verified_backup` before any firmware write and stop on error. Every write or erase goes through a confirmation sheet. Prefer reversible steps with a verified recovery path before flashing.
+- Before any firmware write, get the backup from `xteink_core::backup::backup_for_write` and stop on error. It calls `require_verified_backup`. Pass `Safety::NoBackup` only after the user confirmed the "Install without backup" danger sheet for that reader. Every write or erase goes through a confirmation sheet. Prefer reversible steps with a verified recovery path before flashing.
 - Never assume firmware works across X4, X4 Classic, X3 or X4 Pro. Model often cannot be read from image bytes (both S3 models share chip and USB ID; stock images do not reliably name the model), so take it from the reader label or user input.
 - Do not publish backups, MACs, Wi-Fi credentials, copyrighted books or private reading data.
 - In experiments, separate upstream documentation, personal observations and untested hypotheses; record device model, hardware revision, firmware version, source URL and test date. Do not invent benchmark results.

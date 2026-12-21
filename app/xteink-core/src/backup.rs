@@ -142,6 +142,25 @@ pub fn require_verified_backup(library: &Path, mac: &str) -> Result<Backup> {
         })
 }
 
+/// What a firmware write needs before it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Safety {
+    /// A verified backup of the device, the default.
+    RequireBackup,
+    /// No backup. Only after the user confirmed, on a sheet of its own, that there is then no
+    /// way back if the new firmware does not start.
+    NoBackup,
+}
+
+/// The backup that a write to the device with `mac` relies on: the verified one from
+/// [`require_verified_backup`], or `None` when the user chose [`Safety::NoBackup`].
+pub fn backup_for_write(library: &Path, mac: &str, safety: Safety) -> Result<Option<Backup>> {
+    match safety {
+        Safety::RequireBackup => require_verified_backup(library, mac).map(Some),
+        Safety::NoBackup => Ok(None),
+    }
+}
+
 /// The oldest verified backup of the device with `mac` that does not boot a CrossInk build:
 /// normally the one taken before any custom firmware went on. Stock images carry no reliable
 /// name, so this is a best guess, and the sheet names the backup for the user to judge.
@@ -306,5 +325,11 @@ mod tests {
 
         assert!(matches!(require_verified_backup(dir.path(), MAC), Err(Error::Refused(_))));
         assert!(require_verified_backup(&dir.path().join("missing"), MAC).is_err());
+        // Only the user's explicit choice lets a write go ahead without one.
+        assert!(backup_for_write(dir.path(), MAC, Safety::RequireBackup).is_err());
+        assert!(backup_for_write(dir.path(), MAC, Safety::NoBackup).unwrap().is_none());
+        let saved = Backup::write(dir.path(), &device(MAC, 64), &image(64), 2).unwrap();
+        let kept = backup_for_write(dir.path(), MAC, Safety::RequireBackup).unwrap().unwrap();
+        assert_eq!(kept.manifest_path, saved.manifest_path);
     }
 }

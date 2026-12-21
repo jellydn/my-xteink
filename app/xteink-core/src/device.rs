@@ -46,6 +46,16 @@ impl DeviceInfo {
             _ => &[],
         }
     }
+
+    /// The model to use after reading this chip: the only one it can be, or the user's
+    /// `chosen` model while the chip allows it. Reading the chip must not drop a valid choice:
+    /// the reader resets after each read, so the user reads it again and again.
+    pub fn settle_model(&self, chosen: Option<Model>) -> Option<Model> {
+        match self.models() {
+            [only] => Some(*only),
+            models => chosen.filter(|model| models.contains(model)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,5 +297,25 @@ impl ProgressCallbacks for WriteProgress<'_> {
 
     fn finish(&mut self, _skipped: bool) {
         self.report(Step::Writing, self.base + self.current);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chip(name: &str) -> DeviceInfo {
+        DeviceInfo { port: String::new(), chip: name.into(), revision: None, mac: String::new(), flash_size: 0, features: Vec::new() }
+    }
+
+    #[test]
+    fn reading_the_chip_keeps_a_model_it_allows() {
+        // The v0.2.0 bug: each Read chip info on an S3 dropped the X4 Classic the user chose.
+        assert_eq!(chip("esp32s3").settle_model(Some(Model::X4Classic)), Some(Model::X4Classic));
+        assert_eq!(chip("esp32s3").settle_model(None), None);
+        // The chip wins where it can decide: an X4 choice is wrong on an S3, and a C3 is an X4.
+        assert_eq!(chip("esp32s3").settle_model(Some(Model::X4)), None);
+        assert_eq!(chip("esp32c3").settle_model(Some(Model::X4Pro)), Some(Model::X4));
+        assert_eq!(chip("esp32").settle_model(Some(Model::X4Classic)), None);
     }
 }

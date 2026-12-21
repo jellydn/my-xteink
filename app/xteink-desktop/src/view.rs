@@ -4,7 +4,7 @@
 use rune::tok::{self, Theme, radius, space, type_};
 use rune::{Color, Cx, El, ScrollSpec, col, el, row, text, text_input};
 use xteink_core::catalog::Collection;
-use xteink_core::backup::Backup;
+use xteink_core::backup::{Backup, Safety};
 use xteink_core::device::{DeviceInfo, Model, Step};
 use xteink_core::firmware::Firmware;
 use xteink_core::ports::Port;
@@ -58,6 +58,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(s.settings_restore.as_ref().map(|(backup, plan)| settings_sheet(s, backup, plan, p)))
         .children(s.wifi_change.as_ref().map(|change| wifi_sheet(s, change, p)))
         .children(s.card_restore.as_ref().map(|plan| guided::card_restore_sheet(s, plan, p)))
+        .children(s.confirm_no_backup.then(|| no_backup_sheet(p)))
 }
 
 /// A newer release of the app. Installing waits for a running reader job, and the app restarts
@@ -352,11 +353,15 @@ fn device_card(s: &State, p: Paint) -> El {
     card(p, "device", "Device").children(body).child(actions)
 }
 
-/// Pick a firmware and channel, see the version for the model, then download and install it.
-/// Every install still goes through the flashing guard and the install sheet.
+/// Pick a firmware and channel, see its version, then download and install it. Every install
+/// still goes through the install sheet, which checks the backup or the user's choice to go
+/// without one.
 fn firmware_card(s: &State, p: Paint) -> El {
     let idle = s.busy.is_none();
-    let guarded = idle && s.port().is_some() && s.model.is_some() && matches!(s.guard, Some(Ok(_)));
+    let blocker = install_blocker(s);
+    let ready = idle && blocker.is_none();
+    let models = [Model::X4, Model::X4Classic, Model::X4Pro]
+        .map(|model| chip(p, format!("fw-model-{}", model.name()), model.name(), s.model == Some(model), move |s: &mut State| s.choose_model(model)));
     let choices = Choice::ALL.map(|choice| {
         chip(p, format!("fw-{}", choice.name()), choice.name(), s.pick == choice, move |s: &mut State| {
             if s.busy.is_none() && s.pick != choice {
@@ -378,25 +383,80 @@ fn firmware_card(s: &State, p: Paint) -> El {
     } else {
         row().role("radiogroup").label("Channel").gap(space::S2).children(channels)
     };
-    let found = s.found.as_ref().filter(|(model, _)| Some(*model) == s.model).map(|(_, found)| found);
-    let line = match (found, s.model) {
-        (_, None) => "Read chip info and choose the model first. Each model has its own file.".to_string(),
-        (None, Some(_)) => "Click Check latest to see the newest version for your model.".to_string(),
-        (Some(Found::Stock(release)), Some(model)) => format!("XTEINK stock {} for the {}.", release.version, model.name()),
-        (Some(Found::Github(release)), Some(_)) => {
+    // A GitHub release holds files for every model, so it stays when the model changes and
+    // the install picks the model's file. A stock image is for one model only.
+    let found = s.found.as_ref().filter(|(model, found)| matches!(found, Found::Github(_)) || *model == s.model);
+    let file_known = found.is_some_and(|(model, _)| model.is_some() && *model == s.model);
+    let found = found.map(|(_, found)| found);
+    let stock_needs_model = s.pick == Choice::Stock && s.model.is_none();
+    let line = match found {
+        None if stock_needs_model => "XTEINK stock has one image per model: choose the model to check it.".to_string(),
+        None => "Click Check latest to see the newest version. It needs no reader.".to_string(),
+        Some(Found::Stock(release)) => format!("XTEINK stock {} for the {}.", release.version, s.model.map_or("chosen model", Model::name)),
+        Some(Found::Github(release)) => {
             let kind = if release.prerelease { "pre-release" } else if s.channel == Channel::Beta { "stable; no newer beta" } else { "stable" };
-            format!("{} {} ({kind}), released {}. File: {}", s.pick.name(), release.version, release.date, release.name)
+            let file = match &release.file {
+                Some(f) if file_known => format!("File: {}", f.name),
+                _ => "The file for your model is picked when you install".to_string(),
+            };
+            format!("{} {} ({kind}), released {}. {file}.", s.pick.name(), release.version, release.date)
         }
     };
+    let no_backup = s.safety() == Safety::NoBackup;
+    // Offered until a verified backup is known; the write looks for one when it connects.
+    let offer_skip = !no_backup && !matches!(s.guard, Some(Ok(_)));
     let actions = row().key("firmware-actions").gap(space::S2)
-        .child(button(p, "check-firmware", "Check latest", Kind::Plain, idle && s.model.is_some(), |s: &mut State, _| s.check_firmware()))
-        .child(button(p, "install-found", "Download and install…", Kind::Primary, guarded && found.is_some(), |s: &mut State, _| s.install_found()))
-        .child(button(p, "install", "Install from file…", Kind::Plain, guarded, |s: &mut State, tx| { s.guided = None; s.choose_firmware(tx) }));
+        .child(button(p, "check-firmware", "Check latest", Kind::Plain, idle && !stock_needs_model, |s: &mut State, _| s.check_firmware()))
+        .child(button(p, "install-found", "Download and install…", Kind::Primary, ready && found.is_some(), |s: &mut State, _| s.install_found()))
+        .child(button(p, "install", "Install from file…", Kind::Plain, ready, |s: &mut State, tx| { s.guided = None; s.choose_firmware(tx) }));
+    // On its own row, away from the install buttons, as it removes the way back.
+    let skip = offer_skip.then(|| row().key("skip-actions").child(
+        button(p, "skip-backup", "Install without backup…", Kind::Danger, idle, |s: &mut State, _| s.confirm_no_backup = true)));
+    let step = match (blocker, &s.guard) {
+        (Some(why), _) => Some((why.to_string(), p.accent)),
+        _ if no_backup => Some(("No backup: you chose to install without one, so there is no way back.".to_string(), p.danger)),
+        (None, Some(Err(_))) => Some((
+            "No verified backup of this reader yet. Click Back up full flash in the Device section first (recommended). To go on without one, use the Install without backup button below.".to_string(),
+            p.accent,
+        )),
+        (None, _) => None,
+    };
     card(p, "firmware", "Firmware")
         .child(labeled(p, "fw-choice", "Firmware", row().role("radiogroup").label("Firmware").gap(space::S2).children(choices)))
         .child(labeled(p, "fw-channel", "Channel", channel_row))
+        .child(labeled(p, "fw-model", "Model", row().role("radiogroup").label("Model").gap(space::S2).children(models)))
         .child(text(line).key("fw-release").w_full().wrap().font(type_::BODY).color(if found.is_some() { p.t.text } else { p.t.text_secondary }).selectable(true))
+        .children(step.map(|(line, color)| text(line).key("fw-blocker").w_full().wrap().font(type_::BODY).color(color)))
         .child(actions)
+        .children(skip)
+}
+
+/// The one step the user must take before the Firmware card can install, or `None` when it
+/// can. Chip info is not one: the write reads the chip and refuses a chip or model mismatch.
+fn install_blocker(s: &State) -> Option<String> {
+    let chip_rules_out = s.device.as_ref().zip(s.model).filter(|(info, model)| !info.models().contains(model));
+    if s.model.is_none() {
+        Some("To install: choose the model above. It is on the label on the back of the reader.".into())
+    } else if let Some((info, model)) = chip_rules_out {
+        Some(format!("The connected chip is an {}, so it is not an {}. Choose the model on its label.", info.chip, model.name()))
+    } else if s.port().is_none() {
+        Some("To install: connect the reader with a USB-C data cable and wake it, so it shows under Serial ports.".into())
+    } else {
+        None
+    }
+}
+
+/// The danger confirmation for installing without a verified backup of this reader.
+fn no_backup_sheet(p: Paint) -> El {
+    let body = String::from(
+        "If you go on, firmware installs go ahead when the reader has no verified backup.\n\n\
+• There is no way back. This app cannot put back the firmware, settings or data that are on the reader now.\n\
+• If the new firmware does not start, you must find a working image for this exact model yourself.\n\
+• A table replacement or a full flash erases settings and data for good.\n\n\
+A backup takes about 2 minutes. Cancel and click Back up full flash unless you are sure. This choice applies to every reader until the app quits. A verified backup that the app finds is still used."
+    );
+    let confirm = button(p, "confirm-no-backup", "Install without backup", Kind::Danger, true, |s: &mut State, _| s.no_backup_confirmed());
+    sheet(p, "Install without a backup?", body, None, confirm, |s| s.confirm_no_backup = false)
 }
 
 fn labeled(p: Paint, key: &'static str, label: &'static str, value: El) -> El {
@@ -405,11 +465,14 @@ fn labeled(p: Paint, key: &'static str, label: &'static str, value: El) -> El {
         .child(value)
 }
 
+/// One choice of a radio group. The chosen one is filled and ticked; the others have an
+/// outline and full-strength text, so they do not look disabled.
 fn chip(p: Paint, key: String, label: &'static str, on: bool, pick: impl Fn(&mut State) + 'static) -> El {
+    let (fill, ink, shown) = if on { (p.accent, Color::WHITE, format!("✓ {label}")) } else { (p.t.control_track, p.t.text, label.to_string()) };
     el().key(key).role("radio").label(label).checked(on).focusable(true).h(28.0).px(space::S3).center().radius(radius::MD)
-        .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
+        .fill(fill).border(1.0, if on { p.accent } else { p.accent.alpha(0.5) }).hover(if on { fill.alpha(0.85) } else { p.t.hover })
         .on_press(pick)
-        .child(text(label).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
+        .child(text(shown).font(type_::LABEL).color(ink).a11y_hidden())
 }
 
 fn device_facts(s: &State, info: &DeviceInfo, p: Paint) -> Vec<El> {
@@ -417,7 +480,8 @@ fn device_facts(s: &State, info: &DeviceInfo, p: Paint) -> Vec<El> {
     let model = match (info.models(), s.model) {
         ([], _) => (format!("Not an XTEINK X4-family chip ({}). Do not flash reader firmware to it.", info.chip), p.danger),
         (_, Some(model)) => (format!("Model: {}. Install only firmware built for it.", model.name()), p.good),
-        (_, None) => ("The X4 Classic and X4 Pro use the same chip. Choose your model from the label on the back.".to_string(), p.t.text),
+        // Nothing can be installed until this is answered, so it is the line that stands out.
+        (_, None) => ("Choose X4 Classic or X4 Pro above. Both use this chip, so the app cannot tell; the model is on the label on the back of the reader.".to_string(), p.accent),
     };
     let guard = match &s.guard {
         Some(Ok(image)) => (format!("Flashing allowed: verified backup {image}"), p.good),
@@ -438,15 +502,7 @@ fn device_facts(s: &State, info: &DeviceInfo, p: Paint) -> Vec<El> {
 /// One radio button per model this chip can be; only the ESP32-S3 offers a choice.
 fn model_picker(s: &State, info: &DeviceInfo, p: Paint) -> El {
     let choices = info.models().iter().map(|&model| {
-        let on = s.model == Some(model);
-        el().key(format!("model-{}", model.name())).role("radio").label(model.name()).checked(on)
-            .focusable(info.models().len() > 1).h(28.0).px(space::S3).center().radius(radius::MD)
-            .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
-            .on_press(move |s: &mut State| {
-                s.model = Some(model);
-                s.card_model = Some(model);
-            })
-            .child(text(model.name()).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
+        chip(p, format!("model-{}", model.name()), model.name(), s.model == Some(model), move |s: &mut State| s.choose_model(model))
     });
     row().key("model").w_full().gap(space::S3).center_y()
         .child(text("Model").w(90.0).font(type_::LABEL).color(p.t.text_secondary))
@@ -494,10 +550,7 @@ fn confirm_sheet(s: &State, chosen: &Backup, p: Paint) -> El {
 
 fn install_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
     let port = s.port().map_or("no port selected", |port| port.name.as_str());
-    let backup = match &s.guard {
-        Some(Ok(image)) => image.as_str(),
-        _ => "none",
-    };
+    let backup = backup_line(s);
     let stock = if chosen.full_image.is_some() {
         "\n\nThis is XTEINK's stock firmware from XTEINK's server. The app installs only its app; the bootloader, partition table and your data stay as they are."
     } else {
@@ -508,11 +561,11 @@ fn install_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
         chosen.name, mib(chosen.image.len() as u64), chosen.chip, chosen.model.map_or("model not named", Model::name),
         &chosen.sha256[..16], s.model.map_or("model not chosen", Model::name)
     );
-    let refusal = match (&s.device, &s.guard, s.model) {
-        (None, _, _) | (_, None, _) => Some("Read chip info first, so the app can check the chip and the backup.".to_string()),
-        (_, Some(Err(why)), _) => Some(format!("Flashing blocked: {why}")),
-        (_, _, None) => Some("Choose the reader's model first.".to_string()),
-        (Some(info), _, Some(model)) => xteink_core::firmware::check_install(chosen, info, model).err().map(|e| e.to_string()),
+    // Chip info is checked here when known; the write checks it in any case.
+    let refusal = match (&s.device, s.model) {
+        (_, None) => Some("Choose the reader's model first.".to_string()),
+        (Some(info), Some(model)) => xteink_core::firmware::check_install(chosen, info, model).err().map(|e| e.to_string()),
+        (None, Some(_)) => None,
     };
     let install = button(p, "confirm-install", "Install firmware", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.install_confirmed());
     sheet(p, "Install firmware on the reader?", body, refusal, install, |s| s.install = None)
@@ -563,18 +616,12 @@ fn mismatch_sheet(chosen: &Firmware, mismatch: &xteink_core::stock::Mismatch, p:
 /// The second, separate confirmation for a stock install that writes outside the app slot.
 fn repartition_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
     let port = s.port().map_or("no port selected", |port| port.name.as_str());
-    let backup = match &s.guard {
-        Some(Ok(image)) => image.as_str(),
-        _ => "none",
-    };
+    let backup = backup_line(s);
     let body = format!(
         "This installs {} on {port} and writes outside the app slot:\n\n• It replaces the partition table at 0x8000 with XTEINK's new one, which changes spiffs to littlefs.\n• It erases the changed data partition. Stock settings and files stored there are lost.\n• It writes the app into the slot that is not running, then a new boot entry.\n\nThe bootloader and the running app slot stay as they are. If the write stops after the table and before the boot entry, the reader may not start, and you need to recover it from download mode by restoring your backup with this app.\n\nBefore writing, the app checks that your newest verified backup ({backup}) holds the firmware now on the reader. If it does not, the app stops and asks you to back up again.",
         chosen.name
     );
-    let refusal = match (&s.guard, s.model) {
-        (Some(Ok(_)), Some(_)) => None,
-        _ => Some("Read chip info, choose the model and back up full flash first.".to_string()),
-    };
+    let refusal = s.model.is_none().then(|| "Choose the reader's model first.".to_string());
     let confirm = button(p, "confirm-repartition", "Erase data and install", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.repartition_confirmed());
     sheet(p, "Replace the partition table and erase data?", body, refusal, confirm, |s| s.repartition = None)
 }
@@ -582,20 +629,23 @@ fn repartition_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
 /// The separate confirmation for writing XTEINK's whole image over the whole flash.
 fn full_flash_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
     let port = s.port().map_or("no port selected", |port| port.name.as_str());
-    let backup = match &s.guard {
-        Some(Ok(image)) => image.as_str(),
-        _ => "none",
-    };
+    let backup = backup_line(s);
     let body = format!(
         "This erases the whole flash on {port} and writes {} from address 0, as XTEINK's web flasher does:\n\n• XTEINK's bootloader and partition table replace the reader's own.\n• Both app slots are overwritten, so CrossInk is gone until you restore.\n• Settings and Wi-Fi networks on the reader are erased. The SD card is not touched.\n\nThe reader then starts stock firmware as from the factory, and it can update itself over Wi-Fi to XTEINK's newest release. If the write stops, the reader may not start. The chip's download mode is in its ROM, not in flash, so it usually still works then, and you can restore your backup with this app.\n\nBefore writing, the app checks that your newest verified backup ({backup}) holds the firmware now on the reader, and after writing it compares the whole flash with a device MD5.",
         chosen.name
     );
-    let refusal = match (&s.guard, s.model) {
-        (Some(Ok(_)), Some(_)) => None,
-        _ => Some("Read chip info, choose the model and back up full flash first.".to_string()),
-    };
+    let refusal = s.model.is_none().then(|| "Choose the reader's model first.".to_string());
     let confirm = button(p, "confirm-full-flash", "Erase all and flash", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.full_flash_confirmed());
     sheet(p, "Erase the whole flash and write XTEINK's image?", body, refusal, confirm, |s| s.full_flash = None)
+}
+
+/// The backup that a sheet names: the verified one, or the user's choice to go without.
+fn backup_line(s: &State) -> &str {
+    match (&s.guard, s.safety()) {
+        (Some(Ok(image)), _) => image,
+        (_, Safety::NoBackup) => "none; you chose to install without a backup, so there is no way back",
+        _ => "the newest verified backup of the connected reader, found when writing; without one the app stops",
+    }
 }
 
 /// A modal sheet that shows `confirm` only when there is no `refusal`.
@@ -662,13 +712,25 @@ pub const SCENES: &[Scene] = &[
         }
         s.model = Some(Model::X4Classic);
         s.channel = Channel::Beta;
-        s.found = Some((Model::X4Classic, crate::Found::Github(xteink_core::setup::Release {
-            version: "v2.1.0-rc-2".into(),
-            name: "firmware-x4-classic-2.1.0-4eefdc6-RC.bin".into(),
-            url: "https://github.com/uxjulia/CrossInk/releases/download/v2.1.0-rc-2/firmware-x4-classic-2.1.0-4eefdc6-RC.bin".into(),
-            date: "2026-12-17".into(),
-            prerelease: true,
-        })));
+        s.found = Some((Some(Model::X4Classic), crate::Found::Github(demo_rc(true))));
+    }),
+    // No chip info read: the Firmware section still checks releases and asks only for the model.
+    ("firmware-no-model", |s| {
+        demo_device(s);
+        s.device = None;
+        s.guard = None;
+        s.model = None;
+        s.found = Some((None, crate::Found::Github(demo_rc(false))));
+    }),
+    ("confirm-no-backup", |s| {
+        demo_device(s);
+        s.guard = Some(Err("No verified backup of device AA:BB:CC:DD:EE:FF. Back up this device before flashing.".into()));
+        s.confirm_no_backup = true;
+    }),
+    ("firmware-no-backup", |s| {
+        demo_device(s);
+        s.guard = Some(Err("No verified backup of device AA:BB:CC:DD:EE:FF. Back up this device before flashing.".into()));
+        s.no_backup = true;
     }),
     ("update-available", |s| {
         demo_device(s);
@@ -872,6 +934,20 @@ pub const SCENES: &[Scene] = &[
         s.guard = Some(Err("No verified backup of device AA:BB:CC:DD:EE:FF. Back up this device before flashing.".into()));
     }),
 ];
+
+/// CrossInk RC-2 as GitHub lists it, with the X4 Classic file when `with_file`.
+fn demo_rc(with_file: bool) -> xteink_core::setup::Release {
+    let name = "firmware-x4-classic-2.1.0-4eefdc6-RC.bin";
+    xteink_core::setup::Release {
+        version: "v2.1.0-rc-2".into(),
+        date: "2026-12-17".into(),
+        prerelease: true,
+        file: with_file.then(|| xteink_core::setup::Asset {
+            name: name.into(),
+            url: format!("https://github.com/uxjulia/CrossInk/releases/download/v2.1.0-rc-2/{name}"),
+        }),
+    }
+}
 
 /// A made-up release, read the way GitHub's answer is.
 fn demo_update() -> Option<xteink_core::update::Update> {

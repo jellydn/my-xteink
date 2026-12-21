@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use guided::Whole;
 use rune::{App, AppSpec, FileDialogOptions, TextEdit, Tx, WakeKey, Waker};
-use xteink_core::backup::{self, Backup};
+use xteink_core::backup::{self, Backup, Safety};
 use xteink_core::catalog::{self, Collection, Package};
 use xteink_core::device::{Device, DeviceInfo, Model, Progress};
 use xteink_core::firmware::{self, Firmware, TableChoice};
@@ -32,9 +32,16 @@ pub struct State {
     ports: Vec<Port>,
     selected: Option<usize>,
     device: Option<DeviceInfo>,
-    /// The reader model. The chip settles it for the X4; for an ESP32-S3 the user picks the
-    /// X4 Classic or X4 Pro, because both report the chip's fixed USB-Serial/JTAG name.
+    /// The reader model, chosen by the user in the Device or Firmware section. It is kept when
+    /// the port goes away: the reader resets after each read or write, and its port comes back.
+    /// Read chip info replaces it only when the chip rules it out ([`DeviceInfo::settle_model`]).
+    /// Every write checks the chip against it again.
     model: Option<Model>,
+    /// The user chose, on the danger sheet that says there is then no way back, to flash
+    /// without a verified backup until the app quits.
+    no_backup: bool,
+    /// The "Install without backup" danger sheet is open.
+    confirm_no_backup: bool,
     /// The flashing guard's answer for `device`: the verified backup's file name, or why not.
     guard: Option<Result<String, String>>,
     busy: Option<Busy>,
@@ -78,7 +85,7 @@ pub struct State {
     /// was found for. A release is for one model, so a changed model needs a new check.
     pick: Choice,
     channel: Channel,
-    found: Option<(Model, Found)>,
+    found: Option<(Option<Model>, Found)>,
     /// The guided setup for the firmware the user picked.
     flow: Option<Flow>,
     /// The step whose guided button started the running action. Only that action moves the
@@ -158,7 +165,7 @@ enum Event {
     /// What was copied to the card, so the guided setup knows which step finished.
     Copied(Kind, Result<String, String>),
     /// The release that a Check latest found, with the choice, channel and model it was for.
-    Found(Choice, Channel, Model, Result<Found, String>),
+    Found(Choice, Channel, Option<Model>, Result<Found, String>),
     /// A CrossInk or CrossPoint release downloaded from GitHub, ready for the install sheet.
     Official(Result<Firmware, String>),
     /// A new whole-setup backup, with the flash image's file name for the flashing guard.
@@ -196,6 +203,8 @@ impl State {
             selected: None,
             device: None,
             model: None,
+            no_backup: false,
+            confirm_no_backup: false,
             guard: None,
             busy: None,
             confirm: None,
@@ -238,6 +247,31 @@ impl State {
         self.selected.and_then(|i| self.ports.get(i))
     }
 
+    /// What a flash write asks of the backup. The write itself finds the reader's verified
+    /// backup when it connects and stops without one, unless the user chose to go without; a
+    /// known backup is still used then.
+    pub(crate) fn safety(&self) -> Safety {
+        match &self.guard {
+            Some(Ok(_)) => Safety::RequireBackup,
+            _ if self.no_backup => Safety::NoBackup,
+            _ => Safety::RequireBackup,
+        }
+    }
+
+    /// Called from both Model rows, so the Device, Firmware and SD card sections agree.
+    pub(crate) fn choose_model(&mut self, model: Model) {
+        if self.busy.is_none() {
+            self.model = Some(model);
+            self.card_model = Some(model);
+        }
+    }
+
+    /// Called only from the "Install without backup" danger sheet's confirm button.
+    pub(crate) fn no_backup_confirmed(&mut self) {
+        self.confirm_no_backup = false;
+        self.no_backup = true;
+    }
+
     fn rescan(&mut self) {
         match ports::scan() {
             Ok(found) => {
@@ -248,13 +282,12 @@ impl State {
             Err(e) => self.notice = Some(Notice::Error(format!("Cannot list serial ports: {e}"))),
         }
         self.device = None;
-        self.model = None;
         self.guard = None;
     }
 
     /// Rescans without the Rescan button's reset, so the list follows the reader as its port
     /// comes and goes: stock firmware turns the port off, and a reset re-creates it. The chosen
-    /// port, model and device facts stay while that port stays. Returns whether the list changed.
+    /// port and device facts stay while that port stays; the model stays in any case. Returns whether the list changed.
     fn refresh_ports(&mut self) -> bool {
         if !self.follow_ports {
             return false;
@@ -271,7 +304,6 @@ impl State {
             .or_else(|| self.ports.iter().position(Port::is_reader));
         if self.port().map(|p| &p.name) != before.as_ref() {
             self.device = None;
-            self.model = None;
             self.guard = None;
         }
         true
@@ -281,7 +313,6 @@ impl State {
         if self.selected != Some(index) {
             self.selected = Some(index);
             self.device = None;
-            self.model = None;
             self.guard = None;
         }
     }
@@ -446,13 +477,17 @@ impl State {
 
     /// Reads which version the picked firmware and channel offer for the model. Nothing is
     /// downloaded yet, so the user sees the version and date before choosing to install.
+    /// CrossInk and CrossPoint need no model or reader for this: without a model, the card
+    /// shows the version and date, and the model's file is picked when installing.
     fn check_firmware(&mut self) {
-        let Some(model) = self.model else { return };
-        let (choice, channel) = (self.pick, self.channel);
+        let (choice, channel, model) = (self.pick, self.channel, self.model);
+        if choice == Choice::Stock && model.is_none() {
+            return;
+        }
         self.found = None;
         self.spawn_job("Checking for firmware", "", move |_| {
-            let found = match choice {
-                Choice::Stock => stock::latest(model).map(Found::Stock),
+            let found = match (choice, model) {
+                (Choice::Stock, Some(model)) => stock::latest(model).map(Found::Stock),
                 _ => setup::latest(choice, model, channel).map(Found::Github),
             };
             Event::Found(choice, channel, model, found.map_err(|e| e.to_string()))
@@ -462,14 +497,18 @@ impl State {
     /// Downloads the found release and opens the usual install sheet, with its guard checks.
     fn install_found(&mut self) {
         let (Some((for_model, found)), Some(model)) = (self.found.clone(), self.model) else { return };
-        if for_model != model {
-            return;
-        }
+        let (choice, channel) = (self.pick, self.channel);
         self.guided = None;
         match found {
             Found::Stock(_) => self.fetch_stock(),
-            Found::Github(release) => self.spawn_job("Downloading firmware from GitHub", "", move |_| {
+            // Read for this model: its file is known.
+            Found::Github(release) if for_model == Some(model) => self.spawn_job("Downloading firmware from GitHub", "", move |_| {
                 Event::Official(setup::download(&release, model).map_err(|e| e.to_string()))
+            }),
+            // Read without a model: find the model's file on the same channel now.
+            Found::Github(_) => self.spawn_job("Downloading firmware from GitHub", "", move |_| {
+                let result = setup::latest(choice, Some(model), channel).and_then(|release| setup::download(&release, model));
+                Event::Official(result.map_err(|e| e.to_string()))
             }),
         }
     }
@@ -504,17 +543,17 @@ impl State {
 
     /// Called only from the full-flash sheet's confirm button.
     fn full_flash_confirmed(&mut self) {
-        let (Some(chosen), Some(model)) = (self.full_flash.take(), self.model) else { return };
+        let (Some(chosen), Some(model), safety) = (self.full_flash.take(), self.model, self.safety()) else { return };
         self.spawn("Writing XTEINK's full image", move |port, library, send| {
-            let result = stock::flash_full(&port, &library, &chosen, model, &mut |p| send(Event::Progress(p)));
+            let result = stock::flash_full(&port, &library, &chosen, model, safety, &mut |p| send(Event::Progress(p)));
             Event::FullFlashed(result.map_err(|e| e.to_string()))
         });
     }
 
     fn run_install(&mut self, chosen: Firmware, table: TableChoice) {
-        let Some(model) = self.model else { return };
+        let (Some(model), safety) = (self.model, self.safety()) else { return };
         self.spawn("Installing firmware", move |port, library, send| {
-            let result = firmware::install(&port, &library, &chosen, model, table, &mut |p| send(Event::Progress(p)));
+            let result = firmware::install(&port, &library, &chosen, model, table, safety, &mut |p| send(Event::Progress(p)));
             Event::Installed(result.map_err(|e| e.to_string()))
         });
     }
@@ -687,10 +726,7 @@ impl State {
             Event::Progress(_) | Event::UpdateChecked(..) => {}
             Event::Updated(Ok(())) => self.updated = true,
             Event::Info(Ok((info, guard))) => {
-                self.model = match info.models() {
-                    [only] => Some(*only),
-                    _ => None,
-                };
+                self.model = info.settle_model(self.model);
                 self.card_model = self.model.or(self.card_model);
                 self.device = Some(info);
                 self.guard = Some(guard);

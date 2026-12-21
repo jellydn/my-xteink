@@ -222,12 +222,15 @@ describes.
 
 The **Firmware** card, under **Device**, installs firmware:
 
-1. Pick the firmware: **CrossInk**, **CrossPoint** or **XTEINK stock**.
+1. Pick the firmware: **CrossInk**, **CrossPoint** or **XTEINK stock**, and the **Model** (X4, X4
+   Classic or X4 Pro, from the label on the back of the reader). This is the same model as in the
+   Device section; choosing it in either place sets both.
 2. Pick the channel: **Stable** is the project's latest release. **Beta (RC, pre-release)** is
    the newest release, pre-releases included. When no pre-release is newer than the stable
    release, Beta shows the stable one and says so. Stock has one image per model and no channel.
 3. Click **Check latest**. The card shows the version, whether it is a pre-release, the release
-   date and the file for your model. It needs the model, so read chip info first. Nothing is
+   date and the file for your model. It needs no reader: it only reads GitHub. For CrossInk and
+   CrossPoint it also works before you choose a model. Stock needs the model. Nothing is
    downloaded yet.
 4. Click **Download and install…**. The app downloads that file from the project's GitHub
    release (stock: from XTEINK's server, see below) and opens the install sheet. Nothing is
@@ -237,8 +240,30 @@ On 2026-12-21, CrossInk Stable gave v2.0.0 and Beta gave v2.1.0-rc-2. CrossPoint
 both channels. A changed model or choice clears the found release, so a file for one model is
 never installed on another.
 
-**Download and install…** and **Install from file…** are enabled only when the flashing guard
-found a verified backup of the connected device. With **Install from file…**, choose an app image such as CrossInk's `firmware-x4-classic-<version>.bin`
+**Download and install…** and **Install from file…** need only the model and a connected reader.
+You do not have to click **Read chip info** first. When one is missing, the card names that one
+step. When the write starts, the app connects and checks again: it reads the chip and refuses a
+chip or model that does not match the file, and it finds the reader's newest verified backup
+and stops without one (unless you chose the option below).
+
+The app keeps the model you chose. In v0.2.0, **Read chip info** always cleared the model on an
+X4 Classic or X4 Pro, and the reader resets after each read, backup or restore, so its port
+comes back and the user reads the chip again. The Firmware buttons then stayed disabled. Now
+**Read chip info** changes the model only when the chip rules it out: an ESP32-C3 is always an
+X4, and an ESP32-S3 is never one.
+
+### Install without backup
+
+**The backup is the default and the recommended way.** If you do not want one, **Install
+without backup…** shows in the Firmware card, on its own row, until the app knows of a verified
+backup of the reader. It opens a danger sheet that says there is then no way back: the app
+cannot put back the firmware, settings or data on the reader, and a table replacement or a full
+flash erases them for good. After you confirm, the install, table replacement and full flash
+sheets go ahead without a backup, and each one says "no way back". The choice ends when the app
+quits. When the app finds a verified backup of the reader, it still uses it. The guided setup
+still starts with a backup.
+
+With **Install from file…**, choose an app image such as CrossInk's `firmware-x4-classic-<version>.bin`
 from its [releases](https://github.com/uxjulia/CrossInk/releases). Do not choose a merged
 full-flash image. The button also needs a chosen model. On an X4 Classic or X4 Pro the image must
 name that model (CrossInk images contain `CrossInk_X4_Classic` or `CrossInk_X4_Pro`), so an
@@ -529,8 +554,10 @@ device MAC, your Wi-Fi credentials and other settings, and may hold book data.
   and backing up only read flash.
 - **Flashing guard.** `xteink_core::backup::require_verified_backup(library, mac)` returns the
   newest backup of that device whose image still matches its manifest. Otherwise it returns an
-  error. Firmware flashing, the next phase, must call it and stop on an error. The device card
-  shows the guard's answer as "Flashing allowed" or "Flashing blocked".
+  error. Every flash write calls `backup_for_write(library, mac, safety)`, which calls the guard
+  and stops on an error, unless `safety` is `Safety::NoBackup`. The app passes that only after
+  the "Install without backup" danger sheet, and only while no verified backup is known. The device card shows the guard's answer as
+  "Flashing allowed" or "Flashing blocked".
 
 ## Code layout
 
@@ -550,7 +577,7 @@ cargo run -p xteink-desktop -- --scene detected --snap target/detected.png
 cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 ```
 
-Scenes: `detected`, `firmware-beta`, `setup-crossink`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
+Scenes: `detected`, `firmware-beta`, `firmware-no-model`, `confirm-no-backup`, `firmware-no-backup`, `setup-crossink`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
 `confirm-install`, `confirm-stock`, `stock-mismatch`, `confirm-full-flash`, `confirm-repartition`,
 `pick-model`, `wrong-model`, `sd-card`, `sd-card-stock`, `confirm-stock-dictionary`, `inky-catalog`, `confirm-dictionary`, `wifi`,
 `confirm-settings-restore`, `confirm-wifi`, `update-available`, `update-installed`.

@@ -154,12 +154,22 @@ pub fn full_flash_image(firmware: &Firmware, flash_size: u32) -> Result<Vec<u8>>
 /// Erases the whole flash of the reader on `port` and writes `firmware`'s full image, checked
 /// against a device-side MD5. Refuses for another chip or model, and unless the newest verified
 /// backup holds the bootloader, table, boot entries and apps on the reader now, so restoring it
-/// undoes this. The caller must have asked the user first.
-pub fn flash_full(port: &Port, library: &Path, firmware: &Firmware, model: Model, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+/// undoes this. With [`backup::Safety::NoBackup`] there is no backup to check. The caller must
+/// have asked the user first.
+pub fn flash_full(
+    port: &Port,
+    library: &Path,
+    firmware: &Firmware,
+    model: Model,
+    safety: backup::Safety,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<()> {
     Device::session(port, |device| {
-        let backup = backup::require_verified_backup(library, &device.info.mac)?;
+        let backup = backup::backup_for_write(library, &device.info.mac, safety)?;
         firmware::check_install(firmware, &device.info, model)?;
-        firmware::check_backup_holds_device(device, &backup)?;
+        if let Some(backup) = &backup {
+            firmware::check_backup_holds_device(device, backup)?;
+        }
         let image = full_flash_image(firmware, device.info.flash_size)?;
         device.write_flash(&image, progress)
     })

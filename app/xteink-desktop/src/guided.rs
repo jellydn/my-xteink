@@ -60,7 +60,7 @@ impl State {
             return self.fetch_stock();
         }
         self.spawn_job("Downloading firmware from GitHub", "", move |_| {
-            let result = setup::latest(choice, model, setup::Channel::Stable).and_then(|release| setup::download(&release, model));
+            let result = setup::latest(choice, Some(model), setup::Channel::Stable).and_then(|release| setup::download(&release, model));
             Event::Official(result.map_err(|e| e.to_string()))
         });
     }
