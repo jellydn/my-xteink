@@ -657,7 +657,7 @@ impl State {
             }
             Event::SetupOpened(Ok(setup)) => self.whole = Some(Whole::Restoring(setup)),
             Event::CardRestored(Ok(count)) => {
-                self.notice = Some(Notice::Ok(format!("{count} file(s) copied to the card and verified. Eject the drive, then restart the reader.")));
+                self.notice = Some(Notice::Ok(format!("{count} file(s) copied to the card and verified. Eject the drive in Finder, then restart the reader.")));
             }
             Event::Copied(kind, Ok(line)) => {
                 self.advance(match kind {
@@ -665,7 +665,7 @@ impl State {
                     Kind::Dictionary => Step::Dictionary,
                     Kind::SleepImage => Step::SleepImage,
                 });
-                self.notice = Some(Notice::Ok(format!("{line} Eject the drive, then restart the reader so it finds the new files.")));
+                self.notice = Some(Notice::Ok(format!("{line} Eject the drive in Finder, then restart the reader so it finds the new files.")));
             }
             Event::Info(Err(e))
             | Event::BackedUp(Err(e))

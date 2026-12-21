@@ -246,7 +246,7 @@ pub(crate) fn guided_card(s: &State, p: Paint) -> El {
         item
     });
     let done = flow.current().is_none().then(|| {
-        text("Setup finished. Eject the drive if it is mounted, and restart the reader.").key("setup-done").w_full().wrap().font(type_::BODY).color(p.good)
+        text("Setup finished. Eject the drive in Finder if it is mounted, and restart the reader.").key("setup-done").w_full().wrap().font(type_::BODY).color(p.good)
     });
     card.children(rows).children(done)
 }

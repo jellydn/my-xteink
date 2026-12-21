@@ -21,7 +21,7 @@ Inspired by [Learn in Public](https://learninpublic.org/) and [my-ai-tools](http
 | Firmware | [Comparison](docs/firmware-comparison.md) · [Flashing and recovery](docs/flashing-and-recovery.md) · [Ghosting](docs/ghosting.md) |
 | Reading | [Book management](docs/book-management.md) · [Typography](docs/fonts-and-typography.md) · [Reading workflow](docs/reading-workflow.md) · [Amazon-independent reading](docs/amazon-free-reading.md) |
 | Configuration | [Portable configs](configs/README.md) |
-| Experiments | [CrossInk RC-2 install](experiments/x4c-crossink-rc2-install.md) · [Stock round trip](experiments/x4c-stock-roundtrip.md) · [Stock full flash](experiments/x4c-stock-fullflash.md) · [Battery](experiments/battery-life.md) · [Performance](experiments/reading-performance.md) · [Device comparison](experiments/device-comparison.md) |
+| Experiments | [CrossInk RC-2 install](experiments/x4c-crossink-rc2-install.md) · [Stock round trip](experiments/x4c-stock-roundtrip.md) · [Stock full flash](experiments/x4c-stock-fullflash.md) · [SD-card installs](experiments/x4c-sd-card-installs.md) · [Battery](experiments/battery-life.md) · [Performance](experiments/reading-performance.md) · [Device comparison](experiments/device-comparison.md) |
 | Resources | [Firmware](resources/firmware.md) · [Community](resources/community.md) · [Kindle firmware](resources/kindle-firmware.md) |
 | Journal | [Getting started — 2026-12-13](journal/2026-12-13-getting-started.md) |
 | Automation | [Scripts](scripts/README.md) · [Desktop app: detect, back up, restore, install](docs/desktop-app.md) · One-line app install: `curl -fsSL https://raw.githubusercontent.com/jellydn/my-xteink/main/install.sh \| bash` |
