@@ -1,15 +1,16 @@
-//! The window: ports, device info, backup, restore, firmware install, and the confirmation sheets
-//! that every write goes through.
+//! The window: ports, device info, backup, restore, firmware install, the SD card, CrossInk's
+//! Wi-Fi networks and settings, and the confirmation sheets that every write goes through.
 
 use rune::tok::{self, Theme, radius, space, type_};
-use rune::{Color, Cx, El, ScrollSpec, col, el, row, text};
+use rune::{Color, Cx, El, ScrollSpec, col, el, row, text, text_input};
 use xteink_core::catalog::Collection;
 use xteink_core::backup::Backup;
 use xteink_core::device::{DeviceInfo, Model, Step};
 use xteink_core::firmware::Firmware;
 use xteink_core::ports::Port;
+use xteink_core::web::{Plan, SettingsBackup};
 
-use crate::{Notice, State};
+use crate::{Notice, State, WifiChange};
 
 #[derive(Clone, Copy)]
 struct Paint {
@@ -28,11 +29,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(text("Backup, restore and firmware install for CrossInk and CrossPoint").font(type_::BODY).color(p.t.text_secondary)))
         .child(button(p, "rescan", "Rescan", Kind::Plain, s.busy.is_none(), |s: &mut State, _| s.rescan()));
 
-    col().key("root").w_full().h_full().padding(space::S6).gap(space::S3).fill(p.t.bg)
-        .child(header)
+    // The cards scroll; the header and the job status stay in view.
+    let cards = col().key("cards").w_full().grow(1.0).shrink().gap(space::S3).scroll(ScrollSpec::default())
         .child(ports_card(s, p))
         .child(device_card(s, p))
         .child(sd_card(s, p))
+        .child(wifi_card(s, p));
+    col().key("root").w_full().h_full().padding(space::S6).gap(space::S3).fill(p.t.bg)
+        .child(header)
+        .child(cards)
         .children(status(s, p))
         .children(s.confirm.as_ref().map(|chosen| confirm_sheet(s, chosen, p)))
         .children(s.install.as_ref().map(|chosen| install_sheet(s, chosen, p)))
@@ -41,6 +46,98 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(s.full_flash.as_ref().map(|chosen| full_flash_sheet(s, chosen, p)))
         .children(s.catalog.as_ref().map(|open| catalog_sheet(s, open, p)))
         .children(s.sd_install.as_ref().map(|plan| sd_sheet(s, plan, p)))
+        .children(s.settings_restore.as_ref().map(|(backup, plan)| settings_sheet(s, backup, plan, p)))
+        .children(s.wifi_change.as_ref().map(|change| wifi_sheet(s, change, p)))
+}
+
+/// CrossInk's web API over Wi-Fi. The reader must show File Transfer, on the same network as
+/// this computer or with this computer joined to the reader's hotspot.
+fn wifi_card(s: &State, p: Paint) -> El {
+    let idle = s.busy.is_none();
+    let connected = s.web.is_some() && idle;
+    let field = |edit: &rune::TextEdit, key: &'static str, label: &'static str| {
+        text_input(edit, type_::BODY).key(key).label(label).single_line().placeholder(label, p.t.text_secondary).color(p.t.text)
+            .grow(1.0).h(30.0).px(space::S2).radius(radius::MD).fill(p.t.control_track)
+    };
+    let address = row().key("web-address").w_full().gap(space::S2).center_y()
+        .child(field(&s.host, "host", "Reader address").on_edit(|s: &mut State| &mut s.host).on_submit(|s: &mut State, _| s.connect_web()))
+        .child(button(p, "web-connect", "Connect", Kind::Plain, idle, |s: &mut State, _| s.connect_web()));
+    let mut body = vec![address];
+    match &s.web {
+        None => body.push(text("On the reader, open File Transfer and join Wi-Fi or start its hotspot. Then type the address it shows, or keep crosspoint.local, and Connect.")
+            .key("web-hint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary)),
+        Some((status, networks)) => {
+            let mode = if status.mode == "AP" { "its own hotspot" } else { "joined Wi-Fi" };
+            body.push(fact(p, "web-status", "Reader", &format!("CrossInk {} on {}, {mode}, {}", status.version, status.device, status.ip)));
+            body.extend(networks.iter().map(|net| {
+                let (index, ssid) = (net.index, net.ssid.clone());
+                let tag = if net.is_last_connected { " · last used" } else { "" };
+                row().key(format!("net-{index}")).w_full().gap(space::S3).center_y()
+                    .child(text(net.ssid.clone()).font(type_::BODY).color(p.t.text))
+                    .child(text(format!("{}{tag}", if net.has_password { "password saved" } else { "open" })).font(type_::LABEL).color(p.t.text_secondary))
+                    .child(el().grow(1.0))
+                    .child(el().key(format!("net-delete-{index}")).role("button").label(format!("Remove {ssid}")).focusable(idle)
+                        .h(26.0).px(space::S2).center().radius(radius::MD).fill(p.t.control_track).hover(p.t.hover)
+                        .on_press(move |s: &mut State| if s.busy.is_none() {
+                            s.wifi_change = Some(WifiChange::Delete { ssid: ssid.clone(), index });
+                        })
+                        .child(text("Remove…").font(type_::LABEL).color(p.t.text).a11y_hidden()))
+            }));
+        }
+    }
+    let add = row().key("wifi-form").w_full().gap(space::S2).center_y()
+        .child(field(&s.ssid, "ssid", "Network name").on_edit(|s: &mut State| &mut s.ssid))
+        .child(field(&s.password, "password", "Password").on_edit(|s: &mut State| &mut s.password))
+        .child(button(p, "wifi-save", "Save network…", Kind::Plain, connected, |s: &mut State, _| s.ask_save_network()));
+    let settings = row().key("settings-actions").gap(space::S2)
+        .child(button(p, "settings-backup", "Back up settings", Kind::Primary, connected, |s: &mut State, _| s.back_up_settings()))
+        .child(button(p, "settings-restore", "Restore settings…", Kind::Plain, connected, |s: &mut State, tx| s.choose_settings_restore(tx)));
+    card(p, "wifi", "Wi-Fi and settings (CrossInk)").children(body).child(add).child(settings)
+}
+
+fn settings_sheet(s: &State, backup: &SettingsBackup, plan: &Plan, p: Paint) -> El {
+    let names: Vec<String> = plan.changes.keys()
+        .map(|key| backup.settings.iter().find(|x| &x.key == key).map_or(key.clone(), |x| x.name.clone()))
+        .collect();
+    let to = s.web.as_ref().map_or("the reader".to_string(), |(status, _)| format!("CrossInk {} at {}", status.version, status.ip));
+    let skipped = if plan.skipped.is_empty() { String::new() } else { format!("\n\nNot restored:\n• {}", plan.skipped.join("\n• ")) };
+    let body = format!(
+        "This writes {} setting(s) from the backup of CrossInk {} ({} settings) to {to}:\n\n{}{skipped}\n\nThe reader saves them at once. Wi-Fi networks are not changed: the backup holds their names only.",
+        plan.changes.len(), backup.status.version, backup.settings.len(),
+        if names.is_empty() { "Nothing differs.".to_string() } else { names.join(", ") }
+    );
+    let refusal = match &s.web {
+        Some((status, _)) if status.device != backup.status.device => Some(format!(
+            "The backup is from a CrossInk {} reader, and this one is {}. Restore only to the same kind of reader.",
+            backup.status.device, status.device
+        )),
+        _ if plan.changes.is_empty() => Some("The reader already has these settings.".to_string()),
+        _ => None,
+    };
+    let confirm = button(p, "confirm-settings", "Write settings", Kind::Primary, true, |s: &mut State, _| s.settings_restore_confirmed());
+    sheet(p, "Restore the reader's settings?", body, refusal, confirm, |s| s.settings_restore = None)
+}
+
+fn wifi_sheet(s: &State, change: &WifiChange, p: Paint) -> El {
+    let to = s.web.as_ref().map_or("the reader".to_string(), |(status, _)| status.ip.clone());
+    let (title, body, label) = match change {
+        WifiChange::Save { ssid, password, index } => {
+            let what = if index.is_some() { "updates the saved network" } else { "adds the network" };
+            let secret = match password {
+                None => "It keeps the saved password.",
+                Some(p) if p.is_empty() => "It saves it as an open network, with no password.",
+                Some(_) => "It saves the password you typed. The reader never sends it back.",
+            };
+            ("Save this Wi-Fi network on the reader?", format!("This {what} \"{ssid}\" on the reader at {to}. {secret}"), "Save network")
+        }
+        WifiChange::Delete { ssid, .. } => (
+            "Remove this Wi-Fi network from the reader?",
+            format!("This removes \"{ssid}\" and its password from the reader at {to}. If the reader is on this network now, it stays connected until it restarts."),
+            "Remove network",
+        ),
+    };
+    let confirm = button(p, "confirm-wifi", label, Kind::Danger, true, |s: &mut State, _| s.wifi_change_confirmed());
+    sheet(p, title, body, None, confirm, |s| s.wifi_change = None)
 }
 
 fn sd_card(s: &State, p: Paint) -> El {
@@ -531,6 +628,27 @@ pub const SCENES: &[Scene] = &[
             replaces: Some("the installed dictionary .dictionaries/Webster1913".into()),
         });
     }),
+    ("wifi", |s| demo_web(s)),
+    ("confirm-settings-restore", |s| {
+        demo_web(s);
+        let setting = |key: &str, name: &str, value: serde_json::Value| xteink_core::web::Setting {
+            key: key.into(), name: name.into(), category: "Reader".into(), kind: "toggle".into(), value, options: Vec::new(), min: None, max: None,
+        };
+        let backup = SettingsBackup {
+            taken_at: 1_766_300_000,
+            status: s.web.as_ref().unwrap().0.clone(),
+            settings: vec![setting("darkMode", "Dark Mode", 1.into()), setting("fontFamily", "Font Family", 2.into())],
+            networks: vec!["Home".into(), "Office".into()],
+        };
+        let mut changes = serde_json::Map::new();
+        changes.insert("darkMode".into(), 1.into());
+        let plan = Plan { changes, skipped: vec!["Font Family: the option \"Bookerly\" is not on this reader".into()] };
+        s.settings_restore = Some((backup, plan));
+    }),
+    ("confirm-wifi", |s| {
+        demo_web(s);
+        s.wifi_change = Some(WifiChange::Save { ssid: "Office".into(), password: Some("x".into()), index: None });
+    }),
     ("no-backup", |s| {
         demo_device(s);
         s.guard = Some(Err("No verified backup of device AA:BB:CC:DD:EE:FF. Back up this device before flashing.".into()));
@@ -556,6 +674,14 @@ fn demo_device(s: &mut State) {
     s.model = Some(Model::X4);
     s.guard = Some(Ok("x4-aabbccddeeff-1766200000.bin".into()));
     s.notice = None;
+}
+
+fn demo_web(s: &mut State) {
+    demo_device(s);
+    s.web = Some((
+        xteink_core::web::Status { version: "2.1.0-4eefdc6-RC".into(), mode: "STA".into(), device: "X4".into(), ip: "192.168.1.42".into() },
+        vec![xteink_core::web::Network { index: 0, ssid: "Home".into(), has_password: true, is_last_connected: true }],
+    ));
 }
 
 fn demo_stock(s: &mut State) {

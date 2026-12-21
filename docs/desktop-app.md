@@ -7,7 +7,7 @@ backup, and installs firmware. It uses the [`espflash`](https://crates.io/crates
 crate, so you do not need Python or esptool. The UI uses [Rune](https://github.com/anomalyco/rune).
 macOS is the main host. Linux builds too.
 
-Status: Phases 1 to 4 are built. Unit tests and headless UI snapshots pass. On an X4 Classic
+Status: Phases 1 to 5 are built. Unit tests and headless UI snapshots pass. On an X4 Classic
 (esp32s3 v0.2, 16 MiB, USB ID 303A:1001) on 2026-12-20, Rescan, Read chip info, Back up full flash
 and Install firmware (CrossInk RC-2) all worked; see the
 [install record](../experiments/x4c-crossink-rc2-install.md). On the same reader, Restore from
@@ -212,6 +212,43 @@ Rules come from CrossInk's [SD Card Fonts](https://github.com/uxjulia/CrossInk/b
 [Dictionary](https://github.com/uxjulia/CrossInk/blob/main/docs/dictionary.md) and
 [Sleep Screen](https://github.com/uxjulia/CrossInk/blob/main/docs/user-guide.md#37-sleep-screen) docs.
 
+## Wi-Fi and settings over Wi-Fi (Phase 5)
+
+The **Wi-Fi and settings (CrossInk)** card talks to CrossInk's web server, not to the USB port.
+It uses CrossInk's `/api/status`, `/api/wifi` and `/api/settings`; see CrossInk's
+[web server endpoints](https://github.com/uxjulia/CrossInk/blob/main/docs/webserver-endpoints.md).
+Stock firmware and CrossPoint builds without this API are not supported here.
+
+1. On the reader, open **File Transfer** and either join a Wi-Fi network or start its hotspot.
+   For the hotspot, join it on the Mac.
+2. Type the address that the reader shows, or keep `crosspoint.local`, and click **Connect**.
+   The card shows the CrossInk version, the mode and the saved networks.
+3. Choose what to do:
+   - **Save network…** adds the network typed in the form. If the reader already has that name,
+     the app updates it, and an empty password field keeps the saved password. A sheet shows
+     the change first.
+   - **Remove…** on a network deletes it and its password, after a sheet.
+   - **Back up settings** reads all settings and the names of the saved networks into
+     `<backup folder>/settings/crossink-settings-<time>.json`. It writes nothing to the reader.
+   - **Restore settings…** opens a settings backup and compares it with the reader. The sheet
+     lists the settings that differ and the ones it cannot restore. Nothing is written until you
+     click **Write settings**. The sheet refuses a backup from another kind of reader (X3 or X4,
+     as CrossInk reports it).
+
+Limits that come from CrossInk's API:
+
+- **The reader never sends Wi-Fi or KOReader passwords.** A settings backup holds network names
+  only, and a restore never writes a password. After a restore, the app lists the backed-up
+  networks that the reader does not have, so you can add them again with **Save network…**. A
+  full-flash backup still holds everything.
+- **An option is sent as its position in the reader's current list.** The font list grows with
+  the SD-card fonts, so the backup keeps each option's name, and the restore looks the name up
+  again. A font that is no longer on the card is reported and not restored.
+- The font size list depends on the chosen font. The restore writes, reads back, and writes once
+  more if a setting still differs, then reports anything that is still different.
+
+Tested only against a mock server so far. Record the first test on a reader in `experiments/`.
+
 ## Backup files
 
 Backups go to one folder so the flashing guard can find them:
@@ -281,7 +318,8 @@ cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 
 Scenes: `detected`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
 `confirm-install`, `confirm-stock`, `stock-mismatch`, `confirm-full-flash`, `confirm-repartition`,
-`pick-model`, `wrong-model`, `sd-card`, `inky-catalog`, `confirm-dictionary`.
+`pick-model`, `wrong-model`, `sd-card`, `inky-catalog`, `confirm-dictionary`, `wifi`,
+`confirm-settings-restore`, `confirm-wifi`.
 
 To test the port list as a device is plugged in and unplugged, keep the window visible on an
 unlocked screen. Rune still runs the 2-second port check while the window is covered, minimised
