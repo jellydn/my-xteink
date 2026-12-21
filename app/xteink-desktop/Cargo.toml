@@ -16,5 +16,6 @@ serde_json = "1"
 name = "XTEINK Desktop"
 id = "io.github.jellydn.xteink-desktop"
 category = "public.app-category.utilities"
-# Copied into the app unchanged. scripts/make-app-icon.sh makes it from assets/icon-1024.png.
-icon = "assets/AppIcon.icns"
+# An Icon Composer file: `rune bundle` compiles it with actool (macOS only) into Assets.car and
+# an .icns for older macOS. macOS 26 puts a plain .icns icon on a gray plate.
+icon = "assets/AppIcon.icon"

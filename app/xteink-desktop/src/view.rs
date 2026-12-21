@@ -25,9 +25,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let p = Paint { t: tok::theme(dark), accent: tok::accent(0, dark), good: tok::accent(4, dark), danger: tok::accent(2, dark) };
     let header = row().key("header").w_full().justify_between().center_y()
-        .child(col().gap(space::S1)
+        // The title gives way, so the header buttons always fit the window.
+        .child(col().grow(1.0).shrink().gap(space::S1)
             .child(text("XTEINK X4").font(rune::tok::TextStyle::new(18.0, 600.0)).color(p.t.text))
-            .child(text("Backup, restore and firmware install for CrossInk and CrossPoint").font(type_::BODY).color(p.t.text_secondary)))
+            .child(text("Backup, restore and firmware install for CrossInk and CrossPoint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary)))
         .child(row().gap(space::S2)
             .child(button(p, "check-update", "Check for updates", Kind::Plain, true, |s: &mut State, _| s.check_for_updates(true)))
             .child(button(p, "rescan", "Rescan", Kind::Plain, s.busy.is_none(), |s: &mut State, _| s.rescan())));
@@ -64,7 +65,7 @@ fn update_banner(s: &State, p: Paint) -> Option<El> {
     let idle = s.busy.is_none();
     let (line, action) = if s.updated {
         (
-            format!("XTEINK Desktop {} is installed. Restart the app to use it.", found.version),
+            format!("XTEINK Desktop {} is installed. Restart to use it.", found.version),
             button(p, "restart", "Restart", Kind::Primary, idle, |_: &mut State, tx| tx.relaunch()),
         )
     } else {
