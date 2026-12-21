@@ -9,7 +9,7 @@ use xteink_core::device::{DeviceInfo, Model, Step};
 use xteink_core::firmware::Firmware;
 use xteink_core::ports::Port;
 use xteink_core::sdcard::Target;
-use xteink_core::web::{Plan, SettingsBackup};
+use xteink_core::web::{self, Plan, SettingsBackup};
 
 use crate::{Notice, State, WifiChange};
 
@@ -68,7 +68,7 @@ fn wifi_card(s: &State, p: Paint) -> El {
     match &s.web {
         None => body.push(text("On the reader, open File Transfer and join Wi-Fi or start its hotspot. Then type the address it shows, or keep crosspoint.local, and Connect.")
             .key("web-hint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary)),
-        Some((status, networks)) => {
+        Some(crate::Connected { status, networks, .. }) => {
             let mode = if status.mode == "AP" { "its own hotspot" } else { "joined Wi-Fi" };
             // Two short lines: a long version string and an IP do not fit one mono line.
             body.push(fact(p, "web-status", "Reader", &format!("CrossInk {} ({})", status.version, status.device)));
@@ -103,18 +103,15 @@ fn settings_sheet(s: &State, backup: &SettingsBackup, plan: &Plan, p: Paint) -> 
     let names: Vec<String> = plan.changes.keys()
         .map(|key| backup.settings.iter().find(|x| &x.key == key).map_or(key.clone(), |x| x.name.clone()))
         .collect();
-    let to = s.web.as_ref().map_or("the reader".to_string(), |(status, _)| format!("CrossInk {} at {}", status.version, status.ip));
+    let to = s.web.as_ref().map_or("the reader".to_string(), |c| format!("CrossInk {} at {}", c.status.version, c.host));
     let skipped = if plan.skipped.is_empty() { String::new() } else { format!("\n\nNot restored:\n• {}", plan.skipped.join("\n• ")) };
     let body = format!(
         "This writes {} setting(s) from the backup of CrossInk {} ({} settings) to {to}:\n\n{}{skipped}\n\nThe reader saves them at once. Wi-Fi networks are not changed: the backup holds their names only.",
         plan.changes.len(), backup.status.version, backup.settings.len(),
         if names.is_empty() { "Nothing differs.".to_string() } else { names.join(", ") }
     );
-    let refusal = match &s.web {
-        Some((status, _)) if status.device != backup.status.device => Some(format!(
-            "The backup is from a CrossInk {} reader, and this one is {}. Restore only to the same kind of reader.",
-            backup.status.device, status.device
-        )),
+    let refusal = match s.web.as_ref().map(|c| web::check_restore_target(backup, &c.status)) {
+        Some(Err(e)) => Some(e.to_string()),
         _ if plan.changes.is_empty() => Some("The reader already has these settings.".to_string()),
         _ => None,
     };
@@ -123,7 +120,7 @@ fn settings_sheet(s: &State, backup: &SettingsBackup, plan: &Plan, p: Paint) -> 
 }
 
 fn wifi_sheet(s: &State, change: &WifiChange, p: Paint) -> El {
-    let to = s.web.as_ref().map_or("the reader".to_string(), |(status, _)| status.ip.clone());
+    let to = s.web.as_ref().map_or("the reader".to_string(), |c| c.host.clone());
     let (title, body, label) = match change {
         WifiChange::Save { ssid, password, index } => {
             let what = if index.is_some() { "updates the saved network" } else { "adds the network" };
@@ -156,9 +153,9 @@ fn sd_card(s: &State, p: Paint) -> El {
     let choices = Target::ALL.map(|target| {
         let on = s.card_target == Some(target);
         el().key(format!("target-{}", target.name())).role("radio").label(target.name()).checked(on)
-            .focusable(s.card.is_some()).h(28.0).px(space::S3).center().radius(radius::MD)
+            .focusable(s.card.is_some() && s.busy.is_none()).h(28.0).px(space::S3).center().radius(radius::MD)
             .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
-            .on_press(move |s: &mut State| if s.card.is_some() { s.card_target = Some(target) })
+            .on_press(move |s: &mut State| if s.card.is_some() && s.busy.is_none() { s.card_target = Some(target) })
             .child(text(target.name()).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
     });
     let firmware = row().key("card-target").w_full().gap(space::S3).center_y()
@@ -234,7 +231,7 @@ fn catalog_sheet(s: &State, open: &crate::Catalog, p: Paint) -> El {
 fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
     use xteink_core::sdcard::Kind as Sd;
     let card = s.card.as_ref().map_or_else(|| "no card".to_string(), |c| c.display().to_string());
-    let stock = s.card_target == Some(Target::Stock);
+    let stock = plan.target == Target::Stock;
     let what = match (plan.kind, stock) {
         (Sd::Font, _) => "font family",
         (Sd::Dictionary, false) => "dictionary",
@@ -254,7 +251,7 @@ fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
     let names: Vec<&str> = plan.files.iter().map(|(name, _)| name.as_str()).collect();
     let replaces = match (&plan.replaces, plan.kind) {
         (None, _) => String::new(),
-        (Some(old), _) if !plan.owns_folder => format!("\n\nThis replaces {old}."),
+        (Some(old), _) if !plan.owns_folder() => format!("\n\nThis replaces {old}."),
         (Some(old), _) => format!("\n\nThis replaces {old}. Its files that the new set does not have are deleted."),
     };
     let body = format!(
@@ -652,7 +649,7 @@ pub const SCENES: &[Scene] = &[
             dest: "dictionaries".into(),
             files: vec![("wikdict-en-vi.zip".into(), xteink_core::sdcard::Source::Bytes(vec![0; 3 << 20]))],
             replaces: None,
-            owns_folder: false,
+            target: Target::Stock,
         });
     }),
     ("inky-catalog", |s| {
@@ -681,7 +678,7 @@ pub const SCENES: &[Scene] = &[
                 .map(|n| (n.to_string(), xteink_core::sdcard::Source::Bytes(vec![0; 4 << 20])))
                 .into(),
             replaces: Some("the installed dictionary .dictionaries/Webster1913".into()),
-            owns_folder: true,
+            target: Target::CrossInk,
         });
     }),
     ("wifi", |s| demo_web(s)),
@@ -692,7 +689,7 @@ pub const SCENES: &[Scene] = &[
         };
         let backup = SettingsBackup {
             taken_at: 1_766_300_000,
-            status: s.web.as_ref().unwrap().0.clone(),
+            status: s.web.as_ref().unwrap().status.clone(),
             settings: vec![setting("darkMode", "Dark Mode", 1.into()), setting("fontFamily", "Font Family", 2.into())],
             networks: vec!["Home".into(), "Office".into()],
         };
@@ -735,10 +732,11 @@ fn demo_device(s: &mut State) {
 
 fn demo_web(s: &mut State) {
     demo_device(s);
-    s.web = Some((
-        xteink_core::web::Status { version: "2.1.0-4eefdc6-RC".into(), mode: "STA".into(), device: "X4".into(), ip: "192.168.1.42".into() },
-        vec![xteink_core::web::Network { index: 0, ssid: "Home".into(), has_password: true, is_last_connected: true }],
-    ));
+    s.web = Some(crate::Connected {
+        host: "192.168.1.42".into(),
+        status: web::Status { version: "2.1.0-4eefdc6-RC".into(), mode: "STA".into(), device: "X4".into(), ip: "192.168.1.42".into() },
+        networks: vec![web::Network { index: 0, ssid: "Home".into(), has_password: true, is_last_connected: true }],
+    });
 }
 
 fn demo_stock(s: &mut State) {
