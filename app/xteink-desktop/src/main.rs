@@ -593,7 +593,7 @@ impl State {
 
     /// Asks GitHub for the latest release on a thread of its own, not as a job: the check is not
     /// a reader job, so it must not block one or end one.
-    fn check_for_updates(&mut self, asked: bool) {
+    fn check_for_updates(&self, asked: bool) {
         let api = std::env::var("XTEINK_RELEASE_API").unwrap_or_else(|_| update::RELEASES_API.into());
         let (sender, waker) = (self.sender.clone(), self.waker.clone());
         std::thread::spawn(move || {
@@ -625,7 +625,8 @@ impl State {
             }
             Event::UpdateChecked(asked, result) => {
                 match result {
-                    Ok(Some(found)) => self.update = Some(found),
+                    // An installed update keeps its bar: a later check must not rename it.
+                    Ok(Some(found)) if !self.updated && self.busy.is_none() => self.update = Some(found),
                     Ok(None) if asked => self.notice = Some(Notice::Ok(format!("XTEINK Desktop {VERSION} is the latest version."))),
                     Err(e) if asked => self.notice = Some(Notice::Error(e)),
                     // At start, an offline computer or GitHub's rate limit is not worth a message.

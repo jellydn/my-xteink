@@ -60,10 +60,12 @@ pub fn parse_latest(current: &str, body: &[u8]) -> Result<Option<Update>> {
     if latest <= running {
         return Ok(None);
     }
-    let url = |pick: &dyn Fn(&str) -> bool| release.assets.iter().find(|a| pick(&a.name)).map(|a| (a.name.clone(), a.browser_download_url.clone()));
-    let (Some((zip_name, zip_url)), Some((_, sums_url))) = (url(&|n| n.ends_with("-macos-arm64.zip")), url(&|n| n == SUMS)) else {
+    let zip = release.assets.iter().find(|a| a.name.ends_with("-macos-arm64.zip"));
+    let sums = release.assets.iter().find(|a| a.name == SUMS);
+    let (Some(zip), Some(sums)) = (zip, sums) else {
         return Err(Error::Refused(format!("Release {} has no macOS ZIP or {SUMS}.", release.tag_name)));
     };
+    let (zip_name, zip_url, sums_url) = (zip.name.clone(), zip.browser_download_url.clone(), sums.browser_download_url.clone());
     let version = release.tag_name.trim_start_matches('v').to_string();
     Ok(Some(Update { version, page: release.html_url, zip_name, zip_url, sums_url }))
 }
@@ -113,7 +115,8 @@ pub fn running_app() -> Option<PathBuf> {
 /// program keeps its open files after the swap; restart it to run the new version.
 pub fn install(zip: &[u8], app: &Path) -> Result<()> {
     let parent = app.parent().ok_or_else(|| Error::Refused(format!("{} has no parent folder.", app.display())))?;
-    let staging = parent.join(format!(".xteink-update-{}", std::process::id()));
+    // A fixed name, so the next update clears what a crashed one left.
+    let staging = parent.join(".xteink-update");
     if staging.exists() {
         std::fs::remove_dir_all(&staging)?;
     }
@@ -121,6 +124,11 @@ pub fn install(zip: &[u8], app: &Path) -> Result<()> {
         Error::Refused(format!("Cannot write to {}: {e}. Install the update with install.sh instead.", parent.display()))
     })?;
     let result = swap_in(zip, app, &staging);
+    // Without an app in place, the old one is only in `staging`: keep it for the user.
+    if !app.exists() {
+        let old = staging.join("old.app");
+        return Err(Error::Refused(format!("The update failed and the old app is at {}. Move it back to {}.", old.display(), app.display())));
+    }
     let _ = std::fs::remove_dir_all(&staging);
     result
 }

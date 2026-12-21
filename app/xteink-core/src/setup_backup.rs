@@ -274,7 +274,7 @@ fn copy_card(card: &Path, files: &[PathBuf], into: &Path, progress: &mut dyn FnM
     for rel in files {
         total += std::fs::metadata(card.join(rel))?.len();
     }
-    let mut listed = Vec::new();
+    let (mut listed, mut done) = (Vec::new(), 0);
     for rel in files {
         let bytes = std::fs::read(card.join(rel))?;
         let to = into.join(rel);
@@ -286,7 +286,7 @@ fn copy_card(card: &Path, files: &[PathBuf], into: &Path, progress: &mut dyn FnM
         }
         let path = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
         listed.push(CardFile { path, len: bytes.len() as u64, sha256: sum });
-        let done = listed.iter().map(|f| f.len).sum();
+        done += bytes.len() as u64;
         progress(Progress { step: Step::Reading, done, total });
     }
     Ok(listed)

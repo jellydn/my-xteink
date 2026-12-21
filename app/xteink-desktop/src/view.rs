@@ -799,15 +799,12 @@ pub const SCENES: &[Scene] = &[
     }),
 ];
 
-/// A made-up release one minor version ahead, read the way GitHub's answer is.
+/// A made-up release, read the way GitHub's answer is.
 fn demo_update() -> Option<xteink_core::update::Update> {
-    let (major, minor) = crate::VERSION.split_once('.').map(|(a, b)| (a, b.split('.').next().unwrap_or("0"))).unwrap_or(("0", "0"));
-    let tag = format!("v{major}.{}.0", minor.parse::<u32>().unwrap_or(0) + 1);
-    let assets: Vec<_> = [format!("XTEINK-Desktop-{}-macos-arm64.zip", &tag[1..]), "SHA256SUMS.txt".into()]
-        .into_iter()
-        .map(|name| serde_json::json!({ "name": name, "browser_download_url": format!("https://github.com/jellydn/my-xteink/releases/download/{tag}/{name}") }))
-        .collect();
-    let body = serde_json::json!({ "tag_name": tag, "html_url": format!("https://github.com/jellydn/my-xteink/releases/tag/{tag}"), "assets": assets });
+    let assets: Vec<_> = ["XTEINK-Desktop-9.0.0-macos-arm64.zip", "SHA256SUMS.txt"]
+        .map(|name| serde_json::json!({ "name": name, "browser_download_url": format!("https://github.com/jellydn/my-xteink/releases/download/v9.0.0/{name}") }))
+        .into();
+    let body = serde_json::json!({ "tag_name": "v9.0.0", "html_url": "https://github.com/jellydn/my-xteink/releases/tag/v9.0.0", "assets": assets });
     xteink_core::update::parse_latest(crate::VERSION, body.to_string().as_bytes()).ok().flatten()
 }
 
