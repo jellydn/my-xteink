@@ -9,6 +9,8 @@
 //! - [`sdcard`] installs fonts, dictionaries and sleep images on the reader's SD card.
 //! - [`catalog`] downloads font and dictionary packages from Inky's catalog for [`sdcard`].
 //! - [`web`] reaches CrossInk over Wi-Fi: saved networks, and a settings backup and restore.
+//! - [`setup`] orders the guided setup's steps for each firmware and downloads official releases.
+//! - [`setup_backup`] keeps the whole setup (flash, settings, SD-card setup folders) in one folder.
 
 pub mod backup;
 pub mod catalog;
@@ -16,6 +18,8 @@ pub mod device;
 pub mod firmware;
 pub mod ports;
 pub mod sdcard;
+pub mod setup;
+pub mod setup_backup;
 pub mod stock;
 pub mod web;
 

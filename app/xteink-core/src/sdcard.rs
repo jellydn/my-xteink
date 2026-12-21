@@ -127,7 +127,7 @@ fn folder_name(path: &Path) -> Result<String> {
 /// macOS tags every file and folder this app creates with `com.apple.provenance`, which cannot be
 /// removed. FAT has no extended attributes, so macOS stores it in a `._<name>` AppleDouble file
 /// beside the item. Delete that file so the card gets only what the user confirmed.
-fn remove_apple_double(path: &Path) -> Result<()> {
+pub(crate) fn remove_apple_double(path: &Path) -> Result<()> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return Ok(()) };
     let mut sidecar = std::ffi::OsString::from("._");
     sidecar.push(name);
