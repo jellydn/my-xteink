@@ -88,7 +88,12 @@ pub enum WifiChange {
 struct Busy {
     what: &'static str,
     progress: Option<Progress>,
+    /// What the user must keep connected meanwhile: the cable for device jobs, the reader's
+    /// File Transfer screen for Wi-Fi jobs. Empty when nothing needs to stay connected.
+    hint: &'static str,
 }
+
+const CABLE: &str = "Keep the cable connected until this finishes.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
@@ -111,8 +116,10 @@ enum Event {
     Stock(Result<(Firmware, Option<stock::Mismatch>), String>),
     /// The folder a catalog package was unpacked into.
     Downloaded(Collection, Result<PathBuf, String>),
-    /// The reader's web status and saved networks, read again after every Wi-Fi change.
+    /// The reader's web status and saved networks.
     Web(Result<(web::Status, Vec<Network>), String>),
+    /// A saved or removed network, with what to tell the user, and the list read again after it.
+    WifiChanged(String, Result<(web::Status, Vec<Network>), String>),
     SettingsSaved(Result<PathBuf, String>),
     /// A settings backup and the changes it would make, ready for the confirmation sheet.
     SettingsPlanned(Result<(SettingsBackup, Plan), String>),
@@ -212,15 +219,15 @@ impl State {
     fn spawn(&mut self, what: &'static str, job: impl FnOnce(Port, PathBuf, &dyn Fn(Event)) -> Event + Send + 'static) {
         let Some(port) = self.port().cloned() else { return };
         let library = self.library.clone();
-        self.spawn_job(what, move |send| job(port, library, send));
+        self.spawn_job(what, CABLE, move |send| job(port, library, send));
     }
 
     /// Runs `job` on a worker thread with a channel back to `poll`. One job at a time.
-    fn spawn_job(&mut self, what: &'static str, job: impl FnOnce(&dyn Fn(Event)) -> Event + Send + 'static) {
+    fn spawn_job(&mut self, what: &'static str, hint: &'static str, job: impl FnOnce(&dyn Fn(Event)) -> Event + Send + 'static) {
         if self.busy.is_some() {
             return;
         }
-        self.busy = Some(Busy { what, progress: None });
+        self.busy = Some(Busy { what, progress: None, hint });
         self.notice = None;
         let (sender, waker) = (self.sender.clone(), self.waker.clone());
         std::thread::spawn(move || {
@@ -288,7 +295,7 @@ impl State {
 
     fn open_catalog(&mut self, collection: Collection) {
         self.catalog = Some(Catalog { collection, packages: None });
-        self.spawn_job("Reading Inky's catalog", move |_| {
+        self.spawn_job("Reading Inky's catalog", "", move |_| {
             Event::Listed(collection, catalog::list(collection).map_err(|e| e.to_string()))
         });
     }
@@ -300,7 +307,7 @@ impl State {
         let (collection, package) = (*collection, packages[index].clone());
         self.catalog = None;
         let cache = std::env::temp_dir().join("xteink-catalog");
-        self.spawn_job("Downloading from Inky", move |_| {
+        self.spawn_job("Downloading from Inky", "", move |_| {
             Event::Downloaded(collection, catalog::download(collection, &package, &cache).map_err(|e| e.to_string()))
         });
     }
@@ -308,7 +315,7 @@ impl State {
     /// Called only from the SD-card confirmation sheet's button.
     fn sd_install_confirmed(&mut self) {
         let (Some(plan), Some(card)) = (self.sd_install.take(), self.card.clone()) else { return };
-        self.spawn_job("Copying to the SD card", move |_| {
+        self.spawn_job("Copying to the SD card", "Keep the drive connected until this finishes.", move |_| {
             let result = sdcard::apply(&card, &plan).map(|()| format!("{} copied to {} and verified.", plan.name, plan.dest.display()));
             Event::Copied(result.map_err(|e| e.to_string()))
         });
@@ -416,7 +423,7 @@ impl State {
         match Reader::new(&self.host.text) {
             Ok(reader) => {
                 let library = self.library.clone();
-                self.spawn_job(what, move |_| job(reader, library));
+                self.spawn_job(what, "Keep File Transfer open on the reader until this finishes.", move |_| job(reader, library));
             }
             Err(e) => self.notice = Some(Notice::Error(e.to_string())),
         }
@@ -482,11 +489,13 @@ impl State {
         self.ssid.text.clear();
         self.password.text.clear();
         self.spawn_web("Changing the reader's Wi-Fi networks", move |reader, _| {
-            let written = match &change {
-                WifiChange::Save { ssid, password, index } => reader.save_network(ssid, password.as_deref(), *index),
-                WifiChange::Delete { index, .. } => reader.delete_network(*index),
+            let (written, done) = match &change {
+                WifiChange::Save { ssid, password, index } => {
+                    (reader.save_network(ssid, password.as_deref(), *index), format!("Network \"{ssid}\" saved on the reader."))
+                }
+                WifiChange::Delete { ssid, index } => (reader.delete_network(*index), format!("Network \"{ssid}\" removed from the reader.")),
             };
-            Event::Web(written.map_err(|e| e.to_string()).and_then(|()| read_web(&reader)))
+            Event::WifiChanged(done, written.map_err(|e| e.to_string()).and_then(|()| read_web(&reader)))
         });
     }
 
@@ -545,6 +554,10 @@ impl State {
                 ));
             }
             Event::Web(Ok(read)) => self.web = Some(read),
+            Event::WifiChanged(done, Ok(read)) => {
+                self.web = Some(read);
+                self.notice = Some(Notice::Ok(done));
+            }
             Event::SettingsSaved(Ok(path)) => {
                 self.notice = Some(Notice::Ok(format!(
                     "Settings saved: {}. Wi-Fi passwords are not in it; the reader never sends them.",
@@ -563,6 +576,7 @@ impl State {
             | Event::Copied(Err(e))
             | Event::Downloaded(_, Err(e))
             | Event::Web(Err(e))
+            | Event::WifiChanged(_, Err(e))
             | Event::SettingsSaved(Err(e))
             | Event::SettingsPlanned(Err(e))
             | Event::SettingsRestored(Err(e))

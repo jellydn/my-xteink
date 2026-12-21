@@ -362,7 +362,7 @@ fn status(s: &State, p: Paint) -> Option<El> {
         return Some(col().key("busy").role("status").w_full().gap(space::S2)
             .child(text(line).font(type_::BODY).color(p.t.text))
             .child(bar)
-            .child(text("Keep the cable connected until this finishes.").font(type_::LABEL).color(p.t.text_secondary)));
+            .children((!busy.hint.is_empty()).then(|| text(busy.hint).font(type_::LABEL).color(p.t.text_secondary))));
     }
     s.notice.as_ref().map(|notice| {
         let (line, color) = match notice {
@@ -554,6 +554,7 @@ pub const SCENES: &[Scene] = &[
         s.busy = Some(crate::Busy {
             what: "Backing up full flash",
             progress: Some(xteink_core::device::Progress { step: Step::Reading, done: 6 << 20, total: 16 << 20 }),
+            hint: crate::CABLE,
         });
     }),
     ("confirm-restore", |s| {
