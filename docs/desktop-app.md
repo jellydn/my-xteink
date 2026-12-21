@@ -106,7 +106,9 @@ window, with the same checks and the same confirmation sheet. The rules:
 
 - The steps go in order. A step is ready only when each step before it is done or skipped.
 - **The backup cannot be skipped.** **Use verified backup** counts a verified backup of this
-  reader that you already have.
+  reader that you already have. With no serial port, as in USB Drive mode, it asks you to choose
+  the backup's `.json` file and checks its image. This only moves the flow: every flash write
+  still checks the backup against the connected reader's MAC.
 - The firmware step downloads the release file for the model you chose, then opens the install
   sheet. It needs the flashing guard like **Install firmware…**. Skip it if the reader already
   runs that firmware.
@@ -131,6 +133,9 @@ The reader cannot be in all modes at once, so the backup goes in parts:
 2. **Add SD card**: put the reader in USB Drive mode (stock: USB Mode) and choose its card.
 3. **Add settings** (CrossInk only): connect over Wi-Fi in the Wi-Fi section.
 4. **Finish.** You can leave out step 2 or 3.
+
+To add a part later, for example after the app restarted while the reader was in USB Drive
+mode, click **Continue a backup…** and choose its `setup.json`.
 
 `setup.json` lists each card file and `settings.json` with their SHA-256. Opening a setup backup
 checks all of them. A new **Add SD card** copies into a new `card-<time>` folder, and

@@ -143,7 +143,9 @@ enum Event {
     SetupStarted(Result<(SetupBackup, String), String>),
     /// A part added to the whole-setup backup, with what to tell the user.
     SetupSaved(Result<(SetupBackup, String), String>),
-    SetupOpened(Result<SetupBackup, String>),
+    SetupOpened(Result<Whole, String>),
+    /// A verified flash backup the user picked for the guided backup step, by image name.
+    BackupChosen(Result<String, String>),
     CardRestored(Result<usize, String>),
     Listed(Collection, Result<Vec<Package>, String>),
     /// Stock firmware downloaded from XTEINK, ready for the install sheet.
@@ -663,7 +665,11 @@ impl State {
                 self.whole = Some(Whole::Building(setup));
                 self.notice = Some(Notice::Ok(line));
             }
-            Event::SetupOpened(Ok(setup)) => self.whole = Some(Whole::Restoring(setup)),
+            Event::SetupOpened(Ok(whole)) => self.whole = Some(whole),
+            Event::BackupChosen(Ok(image)) => {
+                self.finish_step(Step::Backup);
+                self.notice = Some(Notice::Ok(format!("Backup step done with the verified backup {image}. Flashing still checks it against the connected reader.")));
+            }
             Event::CardRestored(Ok(count)) => {
                 self.notice = Some(Notice::Ok(format!("{count} file(s) copied to the card and verified. Eject the drive in Finder, then restart the reader.")));
             }
@@ -684,6 +690,7 @@ impl State {
             | Event::SetupStarted(Err(e))
             | Event::SetupSaved(Err(e))
             | Event::SetupOpened(Err(e))
+            | Event::BackupChosen(Err(e))
             | Event::CardRestored(Err(e))
             | Event::Downloaded(_, Err(e))
             | Event::Web(Err(e))

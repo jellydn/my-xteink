@@ -107,17 +107,21 @@ impl State {
         });
     }
 
-    fn choose_setup_restore(&mut self, tx: &mut Tx) {
+    /// Opens a setup backup to restore it, or with `resume` to add the parts it lacks. Resuming
+    /// is how a backup started with the cable goes on after the app restarted in USB Drive
+    /// mode, where the reader has no serial port.
+    fn choose_setup(&mut self, resume: bool, tx: &mut Tx) {
         let options = FileDialogOptions {
             title: "Choose a setup backup (setup.json)".into(),
             directory: Some(self.library.join("setups")),
             ..Default::default()
         }
         .filter("Setup backup", &["json"]);
-        tx.open_file(options, |s: &mut State, answer, _| match answer {
+        tx.open_file(options, move |s: &mut State, answer, _| match answer {
             // Opening checks every file's checksum, which takes a moment for big dictionaries.
             Ok(Some(path)) => s.spawn_job("Checking the setup backup", "", move |_| {
-                Event::SetupOpened(SetupBackup::open(&path).map_err(|e| e.to_string()))
+                let opened = SetupBackup::open(&path).map(|setup| if resume { Whole::Building(setup) } else { Whole::Restoring(setup) });
+                Event::SetupOpened(opened.map_err(|e| e.to_string()))
             }),
             Ok(None) => {}
             Err(e) => s.notice = Some(Notice::Error(e.to_string())),
@@ -125,6 +129,26 @@ impl State {
     }
 
     /// Opens the usual restore sheet with the setup backup's copy of the flash.
+    /// Marks the backup step done with a verified backup the user picks, for when the reader
+    /// has no serial port, as in USB Drive mode. This only moves the flow: every flash write
+    /// still needs a verified backup whose MAC matches the connected reader.
+    fn choose_verified_backup(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: "Choose a verified backup of this reader".into(),
+            directory: Some(self.library.clone()),
+            ..Default::default()
+        }
+        .filter("Backup manifest", &["json"]);
+        tx.open_file(options, |s: &mut State, answer, _| match answer {
+            Ok(Some(path)) => s.spawn_job("Checking the backup", "", move |_| {
+                let checked = backup::Backup::open(&path).and_then(|b| b.load_verified_image().map(|_| b.manifest.image));
+                Event::BackupChosen(checked.map_err(|e| e.to_string()))
+            }),
+            Ok(None) => {}
+            Err(e) => s.notice = Some(Notice::Error(e.to_string())),
+        });
+    }
+
     fn restore_setup_flash(&mut self) {
         let Some(Whole::Restoring(setup)) = &self.whole else { return };
         match setup.flash() {
@@ -208,9 +232,13 @@ fn step_actions(s: &State, step: Step, p: Paint) -> El {
                 s.guided = Some(Step::Backup);
                 s.back_up();
             });
-            let reuse = button(p, "step-use-backup", "Use verified backup", Kind::Plain, idle && matches!(s.guard, Some(Ok(_))), |s: &mut State, _| {
-                s.finish_step(Step::Backup)
-            });
+            // With chip info, the guard already found this reader's backup; without a port, the
+            // user picks one.
+            let reuse = if matches!(s.guard, Some(Ok(_))) {
+                button(p, "step-use-backup", "Use verified backup", Kind::Plain, idle, |s: &mut State, _| s.finish_step(Step::Backup))
+            } else {
+                button(p, "step-use-backup", "Use verified backup…", Kind::Plain, idle, |s: &mut State, tx| s.choose_verified_backup(tx))
+            };
             return row().key("step-actions").gap(space::S2).child(back_up).child(reuse);
         }
         Step::Firmware => button(p, "step-firmware", "Download and install…", Kind::Primary, idle && s.model.is_some() && matches!(s.guard, Some(Ok(_))), |s: &mut State, _| s.fetch_official()),
@@ -282,7 +310,8 @@ pub(crate) fn whole_card(s: &State, p: Paint) -> El {
                     .key("whole-hint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary))
                 .child(row().key("whole-actions").gap(space::S2)
                     .child(button(p, "whole-backup", "Back up whole setup", Kind::Primary, idle && s.port().is_some(), |s: &mut State, _| s.back_up_setup()))
-                    .child(button(p, "whole-restore", "Restore whole setup…", Kind::Plain, idle, |s: &mut State, tx| s.choose_setup_restore(tx))));
+                    .child(button(p, "whole-continue", "Continue a backup…", Kind::Plain, idle, |s: &mut State, tx| s.choose_setup(true, tx)))
+                    .child(button(p, "whole-restore", "Restore whole setup…", Kind::Plain, idle, |s: &mut State, tx| s.choose_setup(false, tx))));
         }
         Some(Whole::Building(setup)) => (setup, true),
         Some(Whole::Restoring(setup)) => (setup, false),
