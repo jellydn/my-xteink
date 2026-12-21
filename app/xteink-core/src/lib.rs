@@ -8,6 +8,7 @@
 //! - [`stock`] fetches XTEINK's stock firmware for [`firmware`] to install.
 //! - [`sdcard`] installs fonts, dictionaries and sleep images on the reader's SD card.
 //! - [`catalog`] downloads font and dictionary packages from Inky's catalog for [`sdcard`].
+//! - [`web`] reaches CrossInk over Wi-Fi: saved networks, and a settings backup and restore.
 
 pub mod backup;
 pub mod catalog;
@@ -16,6 +17,7 @@ pub mod firmware;
 pub mod ports;
 pub mod sdcard;
 pub mod stock;
+pub mod web;
 
 mod error;
 
