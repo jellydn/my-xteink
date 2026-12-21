@@ -91,8 +91,8 @@ impl State {
     fn add_card_to_setup(&mut self) {
         let (Some(Whole::Building(setup)), Some(card)) = (&self.whole, self.card.clone()) else { return };
         let mut setup = setup.clone();
-        self.spawn_job("Copying the SD card's setup folders", "Keep the drive connected until this finishes.", move |_| {
-            let result = setup.add_card(&card).map(|count| format!("{count} card file(s) added to the setup backup and checked."));
+        self.spawn_job("Copying the SD card's setup folders", "Keep the drive connected until this finishes.", move |send| {
+            let result = setup.add_card(&card, &mut |p| send(Event::Progress(p))).map(|count| format!("{count} card file(s) added to the setup backup and checked."));
             Event::SetupSaved(result.map(|line| (setup, line)).map_err(|e| e.to_string()))
         });
     }
@@ -169,8 +169,8 @@ impl State {
     fn card_restore_confirmed(&mut self) {
         let (Some(_), Some(Whole::Restoring(setup)), Some(card)) = (self.card_restore.take(), &self.whole, self.card.clone()) else { return };
         let setup = setup.clone();
-        self.spawn_job("Copying the setup to the SD card", "Keep the drive connected until this finishes.", move |_| {
-            Event::CardRestored(setup.restore_card(&card).map_err(|e| e.to_string()))
+        self.spawn_job("Copying the setup to the SD card", "Keep the drive connected until this finishes.", move |send| {
+            Event::CardRestored(setup.restore_card(&card, &mut |p| send(Event::Progress(p))).map_err(|e| e.to_string()))
         });
     }
 

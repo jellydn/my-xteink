@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::backup::Backup;
+use crate::device::{Progress, Step};
 use crate::web::SettingsBackup;
 use crate::{Error, Result};
 
@@ -190,8 +191,8 @@ impl SetupBackup {
     }
 
     /// Copies the card's setup folders into the backup and reads each copy back. Hidden files,
-    /// such as macOS's `._` files, are left out.
-    pub fn add_card(&mut self, card: &Path) -> Result<usize> {
+    /// such as macOS's `._` files, are left out. `progress` gets the bytes copied so far.
+    pub fn add_card(&mut self, card: &Path, progress: &mut dyn FnMut(Progress)) -> Result<usize> {
         // A card pulled out after it was chosen would otherwise read as a card with no setup.
         if !card.is_dir() {
             return Err(Error::Refused(format!("The card at {} is not mounted. Connect it again and choose it.", card.display())));
@@ -203,7 +204,7 @@ impl SetupBackup {
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let name = format!("card-{stamp}");
         let into = self.dir.join(&name);
-        let listed = match copy_card(card, &files, &into) {
+        let listed = match copy_card(card, &files, &into, progress) {
             Ok(listed) => listed,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&into);
@@ -241,8 +242,10 @@ impl SetupBackup {
 
     /// Writes the backed-up card files to the card and reads each back. Files the backup does
     /// not hold stay on the card. The caller must have asked the user first.
-    pub fn restore_card(&self, card: &Path) -> Result<usize> {
+    pub fn restore_card(&self, card: &Path, progress: &mut dyn FnMut(Progress)) -> Result<usize> {
         let cards = self.card_dir()?;
+        let total = self.manifest.card.iter().map(|f| f.len).sum();
+        let mut done = 0;
         for file in &self.manifest.card {
             let rel = check_card_path(&file.path)?;
             let bytes = std::fs::read(cards.join(&rel))?;
@@ -258,12 +261,19 @@ impl SetupBackup {
                 return Err(Error::Refused(format!("{} did not read back the same from the card.", file.path)));
             }
             crate::sdcard::remove_apple_double(&to)?;
+            done += file.len;
+            progress(Progress { step: Step::Writing, done, total });
         }
         Ok(self.manifest.card.len())
     }
 }
 
-fn copy_card(card: &Path, files: &[PathBuf], into: &Path) -> Result<Vec<CardFile>> {
+fn copy_card(card: &Path, files: &[PathBuf], into: &Path, progress: &mut dyn FnMut(Progress)) -> Result<Vec<CardFile>> {
+    // The UI shows bytes copied: 57 MiB of fonts took 90 s from an X4 Classic in USB Drive mode.
+    let mut total = 0;
+    for rel in files {
+        total += std::fs::metadata(card.join(rel))?.len();
+    }
     let mut listed = Vec::new();
     for rel in files {
         let bytes = std::fs::read(card.join(rel))?;
@@ -276,6 +286,8 @@ fn copy_card(card: &Path, files: &[PathBuf], into: &Path) -> Result<Vec<CardFile
         }
         let path = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
         listed.push(CardFile { path, len: bytes.len() as u64, sha256: sum });
+        let done = listed.iter().map(|f| f.len).sum();
+        progress(Progress { step: Step::Reading, done, total });
     }
     Ok(listed)
 }
@@ -365,13 +377,17 @@ mod tests {
         write(old.path(), "dictionaries/en.zip", b"dict");
         write(old.path(), "books/novel.epub", b"private book");
         let mut backup = setup(store.path());
-        assert_eq!(backup.add_card(old.path()).unwrap(), 2);
+        let mut last = None;
+        assert_eq!(backup.add_card(old.path(), &mut |p| last = Some(p)).unwrap(), 2);
+        // 4 bytes of font and 4 of dictionary; the `._` file and the book are not counted.
+        assert_eq!(last, Some(Progress { step: Step::Reading, done: 8, total: 8 }));
 
         write(new.path(), "dictionaries/en.zip", b"older dict");
         write(new.path(), "dictionaries/keep.zip", b"other");
         let plan = backup.plan_card_restore(new.path()).unwrap();
         assert_eq!((plan.files, plan.bytes, plan.replaces), (2, 8, vec!["dictionaries/en.zip".to_string()]));
-        backup.restore_card(new.path()).unwrap();
+        backup.restore_card(new.path(), &mut |p| last = Some(p)).unwrap();
+        assert_eq!(last, Some(Progress { step: Step::Writing, done: 8, total: 8 }));
         assert_eq!(std::fs::read(new.path().join(".fonts/Literata/Literata-Regular.ttf")).unwrap(), b"font");
         assert_eq!(std::fs::read(new.path().join("dictionaries/en.zip")).unwrap(), b"dict");
         assert!(new.path().join("dictionaries/keep.zip").is_file());
@@ -392,7 +408,7 @@ mod tests {
         let flash = Backup::write(library.path(), &info, &[7; 64], 5).unwrap();
         let mut backup = SetupBackup::start(library.path(), &flash).unwrap();
         write(card.path(), "fonts/a.ttf", b"font");
-        backup.add_card(card.path()).unwrap();
+        backup.add_card(card.path(), &mut |_| {}).unwrap();
 
         // The folder works without the backup library it came from.
         std::fs::remove_file(flash.image_path()).unwrap();
@@ -415,7 +431,7 @@ mod tests {
         opened.add_settings(&settings).unwrap();
 
         // A card that is gone keeps the earlier snapshot, and the backup still opens.
-        assert!(opened.add_card(&card.path().join("ejected")).is_err());
+        assert!(opened.add_card(&card.path().join("ejected"), &mut |_| {}).is_err());
         assert_eq!(SetupBackup::open(&backup.dir.join(MANIFEST)).unwrap().manifest.card.len(), 1);
 
         let copy = opened.flash().unwrap().image_path();
@@ -433,7 +449,7 @@ mod tests {
         let (store, card) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let mut backup = setup(store.path());
         backup.manifest.card.push(CardFile { path: "../escape.txt".into(), len: 1, sha256: String::new() });
-        assert!(backup.restore_card(card.path()).is_err());
+        assert!(backup.restore_card(card.path(), &mut |_| {}).is_err());
         assert!(!card.path().parent().unwrap().join("escape.txt").exists());
     }
 
@@ -442,11 +458,11 @@ mod tests {
         let (old, store, new, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         write(old.path(), "fonts/a.ttf", b"font");
         let mut backup = setup(store.path());
-        backup.add_card(old.path()).unwrap();
+        backup.add_card(old.path(), &mut |_| {}).unwrap();
 
         // A file named like a temporary copy is the user's, not the app's.
         write(new.path(), "fonts/a.ttf.part", b"mine");
-        backup.restore_card(new.path()).unwrap();
+        backup.restore_card(new.path(), &mut |_| {}).unwrap();
         assert_eq!(std::fs::read(new.path().join("fonts/a.ttf.part")).unwrap(), b"mine");
         assert_eq!(std::fs::read_dir(new.path().join("fonts")).unwrap().count(), 2);
 
@@ -455,7 +471,7 @@ mod tests {
             let linked = tempfile::tempdir().unwrap();
             std::os::unix::fs::symlink(outside.path(), linked.path().join("fonts")).unwrap();
             assert!(backup.plan_card_restore(linked.path()).is_err());
-            assert!(backup.restore_card(linked.path()).is_err());
+            assert!(backup.restore_card(linked.path(), &mut |_| {}).is_err());
             assert!(!outside.path().join("a.ttf").exists());
         }
     }
@@ -465,9 +481,9 @@ mod tests {
         let (old, store, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         write(old.path(), "sleep/cat.bmp", b"image");
         let mut backup = setup(store.path());
-        backup.add_card(old.path()).unwrap();
+        backup.add_card(old.path(), &mut |_| {}).unwrap();
         std::fs::write(backup.card_dir().unwrap().join("sleep/cat.bmp"), b"changed").unwrap();
-        assert!(backup.restore_card(new.path()).is_err());
+        assert!(backup.restore_card(new.path(), &mut |_| {}).is_err());
         assert!(!new.path().join("sleep/cat.bmp").exists());
     }
 }

@@ -132,7 +132,9 @@ The reader cannot be in all modes at once, so the backup goes in parts:
 
 1. **Back up whole setup** with the cable connected. It makes a new verified flash backup and puts
    a copy in the setup folder, so the folder still works when you move it to another Mac.
-2. **Add SD card**: put the reader in USB Drive mode (stock: USB Mode) and choose its card.
+2. **Add SD card**: put the reader in USB Drive mode (stock: USB Mode) and choose its card. The
+   status bar shows the bytes copied. On the X4 Classic in USB Drive mode, 56.7 MiB took about
+   90 s.
 3. **Add settings** (CrossInk only): connect over Wi-Fi in the Wi-Fi section.
 4. **Finish.** You can leave out step 2 or 3.
 
