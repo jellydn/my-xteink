@@ -1,0 +1,328 @@
+//! The guided setup and the whole-setup backup. Both only order actions the app already has:
+//! every write still goes through that action's checks and its confirmation sheet.
+
+use rune::tok::{radius, space, type_};
+use rune::{El, FileDialogOptions, Tx, el, row, text};
+use xteink_core::backup;
+use xteink_core::sdcard::Kind as Sd;
+use xteink_core::setup::{self, Choice, Flow, State as StepState, Step};
+use xteink_core::setup_backup::{CardPlan, SetupBackup};
+use xteink_core::web::SettingsBackup;
+
+use crate::view::{Kind, Paint, button, card, fact, mib, sheet};
+use crate::{Event, Notice, State};
+
+/// A whole-setup backup being made, or one opened to restore.
+pub enum Whole {
+    Building(SetupBackup),
+    Restoring(SetupBackup),
+}
+
+impl State {
+    pub(crate) fn start_flow(&mut self, choice: Choice) {
+        if self.flow.as_ref().map(|f| f.choice) != Some(choice) {
+            self.flow = Some(Flow::new(choice));
+        }
+    }
+
+    /// Moves the guided setup on when the action for its current step finished.
+    pub(crate) fn advance(&mut self, step: Step) {
+        if let Some(flow) = &mut self.flow {
+            flow.finish(step);
+        }
+    }
+
+    fn skip_step(&mut self) {
+        let Some(flow) = &mut self.flow else { return };
+        if let Some(step) = flow.current()
+            && let Err(e) = flow.skip(step)
+        {
+            self.notice = Some(Notice::Error(e.to_string()));
+        }
+    }
+
+    /// Downloads the official release for the chosen model and opens the usual install sheet.
+    /// Nothing is written until the user confirms it.
+    fn fetch_official(&mut self) {
+        let (Some(flow), Some(model)) = (&self.flow, self.model) else { return };
+        let choice = flow.choice;
+        if choice == Choice::Stock {
+            return self.fetch_stock();
+        }
+        self.spawn_job("Downloading firmware from GitHub", "", move |_| {
+            let result = setup::latest(choice, model).and_then(|release| setup::download(&release, model));
+            Event::Official(result.map_err(|e| e.to_string()))
+        });
+    }
+
+    /// The SD-card steps use the layout of the firmware the flow installs.
+    fn flow_sd_source(&mut self, kind: Sd, tx: &mut Tx) {
+        if let Some(flow) = &self.flow {
+            self.card_target = Some(flow.choice.sd_target());
+            self.choose_sd_source(kind, tx);
+        }
+    }
+
+    /// Backs up the full flash into a new whole-setup backup. The card and the settings are
+    /// added later, because the reader needs another mode for each.
+    fn back_up_setup(&mut self) {
+        self.spawn("Backing up full flash for the setup backup", |port, library, send| {
+            let result = backup::backup_device(&port, &library, &mut |p| send(Event::Progress(p)))
+                .and_then(|flash| Ok((SetupBackup::start(&library, &flash)?, flash)));
+            Event::SetupStarted(result.map(|(setup, flash)| (setup, flash.manifest.image)).map_err(|e| e.to_string()))
+        });
+    }
+
+    fn add_card_to_setup(&mut self) {
+        let (Some(Whole::Building(setup)), Some(card)) = (&self.whole, self.card.clone()) else { return };
+        let mut setup = setup.clone();
+        self.spawn_job("Copying the SD card's setup folders", "Keep the drive connected until this finishes.", move |_| {
+            let result = setup.add_card(&card).map(|count| format!("{count} card file(s) added to the setup backup and checked."));
+            Event::SetupSaved(result.map(|line| (setup, line)).map_err(|e| e.to_string()))
+        });
+    }
+
+    fn add_settings_to_setup(&mut self) {
+        let Some(Whole::Building(setup)) = &self.whole else { return };
+        let mut setup = setup.clone();
+        self.spawn_connected("Reading settings for the setup backup", move |reader, _, _| {
+            let result = SettingsBackup::take(&reader).and_then(|settings| setup.add_settings(&settings));
+            let line = "Settings added to the setup backup. Wi-Fi passwords are not in it; the reader never sends them.".to_string();
+            Event::SetupSaved(result.map(|()| (setup, line)).map_err(|e| e.to_string()))
+        });
+    }
+
+    fn choose_setup_restore(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: "Choose a setup backup (setup.json)".into(),
+            directory: Some(self.library.join("setups")),
+            ..Default::default()
+        }
+        .filter("Setup backup", &["json"]);
+        tx.open_file(options, |s: &mut State, answer, _| match answer {
+            // Opening checks every file's checksum, which takes a moment for big dictionaries.
+            Ok(Some(path)) => s.spawn_job("Checking the setup backup", "", move |_| {
+                Event::SetupOpened(SetupBackup::open(&path).map_err(|e| e.to_string()))
+            }),
+            Ok(None) => {}
+            Err(e) => s.notice = Some(Notice::Error(e.to_string())),
+        });
+    }
+
+    /// Opens the usual restore sheet with the setup backup's copy of the flash.
+    fn restore_setup_flash(&mut self) {
+        let Some(Whole::Restoring(setup)) = &self.whole else { return };
+        match setup.flash() {
+            Ok(flash) => self.confirm = Some(flash),
+            Err(e) => self.notice = Some(Notice::Error(e.to_string())),
+        }
+    }
+
+    fn plan_setup_card(&mut self) {
+        let (Some(Whole::Restoring(setup)), Some(card)) = (&self.whole, &self.card) else { return };
+        match setup.plan_card_restore(card) {
+            Ok(plan) => self.card_restore = Some(plan),
+            Err(e) => self.notice = Some(Notice::Error(e.to_string())),
+        }
+    }
+
+    /// Called only from the card restore sheet's button.
+    fn card_restore_confirmed(&mut self) {
+        let (Some(_), Some(Whole::Restoring(setup)), Some(card)) = (self.card_restore.take(), &self.whole, self.card.clone()) else { return };
+        let setup = setup.clone();
+        self.spawn_job("Copying the setup to the SD card", "Keep the drive connected until this finishes.", move |_| {
+            Event::CardRestored(setup.restore_card(&card).map_err(|e| e.to_string()))
+        });
+    }
+
+    fn restore_setup_settings(&mut self) {
+        let Some(path) = (match &self.whole {
+            Some(Whole::Restoring(setup)) => setup.settings(),
+            _ => None,
+        }) else {
+            return;
+        };
+        self.plan_settings_restore(path);
+    }
+}
+
+fn step_title(choice: Choice, step: Step) -> &'static str {
+    match (step, choice) {
+        (Step::Backup, _) => "Back up the flash",
+        (Step::Firmware, Choice::CrossInk) => "Install CrossInk",
+        (Step::Firmware, Choice::CrossPoint) => "Install CrossPoint",
+        (Step::Firmware, Choice::Stock) => "Install stock firmware",
+        (Step::Fonts, _) => "Add fonts",
+        (Step::Dictionary, _) => "Add a dictionary",
+        (Step::SleepImage, Choice::Stock) => "Add a wallpaper",
+        (Step::SleepImage, _) => "Add a sleep image",
+        (Step::Wifi, _) => "Set up Wi-Fi",
+        (Step::Settings, _) => "Restore settings",
+    }
+}
+
+fn step_hint(choice: Choice, step: Step) -> &'static str {
+    let stock = choice == Choice::Stock;
+    match step {
+        Step::Backup => "This is the way back if a later step fails. Connect the cable and back up, or use a verified backup of this reader that you already have.",
+        Step::Firmware if stock => "Downloads XTEINK's latest stock image for your model, then shows the install sheet. Skip if the reader already runs it.",
+        Step::Firmware => "Downloads the latest official release for your model from GitHub, then shows the install sheet. Read chip info and choose the model first. Skip if the reader already runs it.",
+        Step::Fonts if stock => "On the reader, open USB Mode and choose its card. Then choose a folder of .ttf or .otf files.",
+        Step::Fonts => "On the reader, open File Transfer > USB Drive and choose its card. Then choose one font family folder.",
+        Step::Dictionary if stock => "Choose the StarDict dictionary ZIP as downloaded. The reader imports it.",
+        Step::Dictionary => "Choose a StarDict dictionary folder, or download one with Download from Inky in the SD card section.",
+        Step::SleepImage => "Choose any PNG or JPEG. The app makes a 480×800 BMP that fits the screen.",
+        Step::Wifi => match choice {
+            Choice::CrossInk => "On the reader, open File Transfer and join Wi-Fi. In the Wi-Fi section, Connect, then Save network. Click Done when the reader has your networks.",
+            Choice::CrossPoint => "On the reader, join your network in its Wi-Fi settings and type the password there. The app cannot do this step for CrossPoint.",
+            Choice::Stock => "On the reader, join your network in its Wi-Fi settings. Stock then updates itself over Wi-Fi.",
+        },
+        Step::Settings => "Restore a settings backup from this or another X4-family reader, or set the reader by hand and skip this step.",
+    }
+}
+
+/// The ready step's buttons. Each opens an existing action and its confirmation sheet.
+fn step_actions(s: &State, step: Step, p: Paint) -> El {
+    let idle = s.busy.is_none();
+    let skip = button(p, "step-skip", "Skip", Kind::Plain, idle && step != Step::Backup, |s: &mut State, _| s.skip_step());
+    let choose_card = button(p, "step-card", "Choose SD card…", Kind::Plain, idle, |s: &mut State, tx| s.choose_card(tx));
+    let has_card = s.card.is_some();
+    let main = match step {
+        Step::Backup => {
+            let back_up = button(p, "step-backup", "Back up full flash", Kind::Primary, idle && s.port().is_some(), |s: &mut State, _| s.back_up());
+            let reuse = button(p, "step-use-backup", "Use verified backup", Kind::Plain, idle && matches!(s.guard, Some(Ok(_))), |s: &mut State, _| {
+                s.advance(Step::Backup)
+            });
+            return row().key("step-actions").gap(space::S2).child(back_up).child(reuse);
+        }
+        Step::Firmware => button(p, "step-firmware", "Download and install…", Kind::Primary, idle && s.model.is_some() && matches!(s.guard, Some(Ok(_))), |s: &mut State, _| s.fetch_official()),
+        Step::Fonts if has_card => button(p, "step-font", "Add font…", Kind::Primary, idle, |s: &mut State, tx| s.flow_sd_source(Sd::Font, tx)),
+        Step::Dictionary if has_card => button(p, "step-dictionary", "Add dictionary…", Kind::Primary, idle, |s: &mut State, tx| s.flow_sd_source(Sd::Dictionary, tx)),
+        Step::SleepImage if has_card => button(p, "step-sleep", "Add image…", Kind::Primary, idle, |s: &mut State, tx| s.flow_sd_source(Sd::SleepImage, tx)),
+        Step::Fonts | Step::Dictionary | Step::SleepImage => choose_card,
+        Step::Wifi => button(p, "step-done", "Done", Kind::Primary, idle, |s: &mut State, _| s.advance(Step::Wifi)),
+        Step::Settings => button(p, "step-settings", "Restore settings…", Kind::Primary, idle && s.web.is_some(), |s: &mut State, tx| s.choose_settings_restore(tx)),
+    };
+    row().key("step-actions").gap(space::S2).child(main).child(skip)
+}
+
+pub(crate) fn guided_card(s: &State, p: Paint) -> El {
+    let idle = s.busy.is_none();
+    let choices = Choice::ALL.map(|choice| {
+        let on = s.flow.as_ref().is_some_and(|f| f.choice == choice);
+        el().key(format!("choice-{}", choice.name())).role("radio").label(choice.name()).checked(on).focusable(idle)
+            .h(28.0).px(space::S3).center().radius(radius::MD)
+            .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
+            .on_press(move |s: &mut State| if s.busy.is_none() { s.start_flow(choice) })
+            .child(text(choice.name()).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
+    });
+    let picker = row().key("setup-choice").w_full().gap(space::S3).center_y()
+        .child(text("Firmware").w(90.0).font(type_::LABEL).color(p.t.text_secondary))
+        .child(row().role("radiogroup").label("Firmware to set up").gap(space::S2).children(choices));
+    let card = card(p, "guided", "Guided setup").child(picker);
+    let Some(flow) = &s.flow else {
+        return card.child(text("Choose the firmware you want on the reader. The app then lists its steps in order, starting with a backup.")
+            .key("setup-hint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary));
+    };
+    let rows = flow.choice.steps().iter().enumerate().map(|(i, &step)| {
+        let state = flow.state(step);
+        let (mark, color) = match state {
+            StepState::Done => ("Done", p.good),
+            StepState::Skipped => ("Skipped", p.t.text_secondary),
+            StepState::Ready => ("Now", p.accent),
+            StepState::Waiting => ("", p.t.text_secondary),
+        };
+        let line = row().w_full().gap(space::S3).center_y()
+            .child(text(format!("{}. {}", i + 1, step_title(flow.choice, step))).font(type_::BODY)
+                .color(if state == StepState::Waiting { p.t.text_secondary } else { p.t.text }))
+            .child(el().grow(1.0))
+            .child(text(mark).font(type_::LABEL).color(color));
+        let mut item = rune::col().key(format!("step-{i}")).w_full().gap(space::S2).child(line);
+        if state == StepState::Ready {
+            item = item
+                .child(text(step_hint(flow.choice, step)).w_full().wrap().font(type_::LABEL).color(p.t.text_secondary))
+                .child(step_actions(s, step, p));
+        }
+        item
+    });
+    let done = flow.current().is_none().then(|| {
+        text("Setup finished. Eject the drive if it is mounted, and restart the reader.").key("setup-done").w_full().wrap().font(type_::BODY).color(p.good)
+    });
+    card.children(rows).children(done)
+}
+
+pub(crate) fn whole_card(s: &State, p: Paint) -> El {
+    let idle = s.busy.is_none();
+    let card = card(p, "whole", "Whole setup backup");
+    let (setup, building) = match &s.whole {
+        None => {
+            return card
+                .child(text("One backup of the reader's flash, its CrossInk settings and the SD card's fonts, dictionaries and sleep images. Books are not included.")
+                    .key("whole-hint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary))
+                .child(row().key("whole-actions").gap(space::S2)
+                    .child(button(p, "whole-backup", "Back up whole setup", Kind::Primary, idle && s.port().is_some(), |s: &mut State, _| s.back_up_setup()))
+                    .child(button(p, "whole-restore", "Restore whole setup…", Kind::Plain, idle, |s: &mut State, tx| s.choose_setup_restore(tx))));
+        }
+        Some(Whole::Building(setup)) => (setup, true),
+        Some(Whole::Restoring(setup)) => (setup, false),
+    };
+    let m = &setup.manifest;
+    let card_line = if m.card.is_empty() {
+        "not added".to_string()
+    } else {
+        format!("{} files, {}", m.card.len(), mib(m.card.iter().map(|f| f.len).sum()))
+    };
+    let facts = [
+        fact(p, "whole-folder", "Folder", &setup.dir.display().to_string()),
+        fact(p, "whole-flash", "Flash", &format!("device {}", m.mac)),
+        fact(p, "whole-card", "SD card", &card_line),
+        fact(p, "whole-settings", "Settings", if m.settings.is_some() { "included" } else { "not added" }),
+    ];
+    let close = button(p, "whole-close", if building { "Finish" } else { "Close" }, Kind::Plain, idle, |s: &mut State, _| {
+        if let Some(Whole::Building(setup)) = s.whole.take() {
+            s.notice = Some(Notice::Ok(format!("Setup backup saved: {}", setup.dir.display())));
+        }
+    });
+    let (hint, actions) = if building {
+        (
+            "Flash saved. Now add the card (reader in USB Drive mode, then choose the SD card) and the settings (CrossInk over Wi-Fi). You can add either later or leave it out.",
+            row().key("whole-actions").gap(space::S2)
+                .child(button(p, "whole-add-card", "Add SD card", Kind::Primary, idle && s.card.is_some(), |s: &mut State, _| s.add_card_to_setup()))
+                .child(button(p, "whole-add-settings", "Add settings", Kind::Primary, idle && s.web.is_some(), |s: &mut State, _| s.add_settings_to_setup()))
+                .child(close),
+        )
+    } else {
+        (
+            "Restore in this order. Each step asks first. 1: cable connected, chip info read. 2: reader in USB Drive mode, SD card chosen. 3: CrossInk over Wi-Fi, connected.",
+            row().key("whole-actions").gap(space::S2)
+                .child(button(p, "whole-restore-flash", "1. Flash…", Kind::Plain, idle && s.port().is_some(), |s: &mut State, _| s.restore_setup_flash()))
+                .child(button(p, "whole-restore-card", "2. SD card…", Kind::Plain, idle && s.card.is_some() && !m.card.is_empty(), |s: &mut State, _| s.plan_setup_card()))
+                .child(button(p, "whole-restore-settings", "3. Settings…", Kind::Plain, idle && s.web.is_some() && m.settings.is_some(), |s: &mut State, _| s.restore_setup_settings()))
+                .child(close),
+        )
+    };
+    card.children(facts).child(text(hint).key("whole-hint").w_full().wrap().font(type_::LABEL).color(p.t.text_secondary)).child(actions)
+}
+
+pub(crate) fn card_restore_sheet(s: &State, plan: &CardPlan, p: Paint) -> El {
+    let from = match &s.whole {
+        Some(Whole::Restoring(setup)) => setup.dir.display().to_string(),
+        _ => "the setup backup".into(),
+    };
+    let to = s.card.as_ref().map_or_else(|| "no card".to_string(), |c| c.display().to_string());
+    let replaces = match plan.replaces.len() {
+        0 => String::new(),
+        n => {
+            let shown: Vec<&str> = plan.replaces.iter().take(5).map(String::as_str).collect();
+            let more = if n > 5 { format!(" and {} more", n - 5) } else { String::new() };
+            format!("\n\nThis replaces {n} file(s) already on the card: {}{more}.", shown.join(", "))
+        }
+    };
+    let body = format!(
+        "This copies {} file(s) ({}) from {from} to {to}: fonts, dictionaries and sleep images, in their folders.{replaces}\n\nFiles on the card that the backup does not hold stay. Each file is read back and checked. Then eject the drive and restart the reader.",
+        plan.files,
+        mib(plan.bytes)
+    );
+    let confirm = button(p, "confirm-card-restore", "Copy to card", Kind::Primary, true, |s: &mut State, _| s.card_restore_confirmed());
+    sheet(p, "Copy the setup to the SD card?", body, None, confirm, |s| s.card_restore = None)
+}

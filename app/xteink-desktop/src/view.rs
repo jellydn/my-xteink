@@ -11,14 +11,14 @@ use xteink_core::ports::Port;
 use xteink_core::sdcard::Target;
 use xteink_core::web::{self, Plan, SettingsBackup};
 
-use crate::{Notice, State, WifiChange};
+use crate::{Notice, State, WifiChange, guided};
 
 #[derive(Clone, Copy)]
-struct Paint {
-    t: Theme,
-    accent: Color,
-    good: Color,
-    danger: Color,
+pub(crate) struct Paint {
+    pub t: Theme,
+    pub accent: Color,
+    pub good: Color,
+    pub danger: Color,
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -32,10 +32,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     // The cards scroll; the header and the job status stay in view.
     let cards = col().key("cards").w_full().grow(1.0).shrink().gap(space::S3).scroll(ScrollSpec::default())
+        .child(guided::guided_card(s, p))
         .child(ports_card(s, p))
         .child(device_card(s, p))
         .child(sd_card(s, p))
-        .child(wifi_card(s, p));
+        .child(wifi_card(s, p))
+        .child(guided::whole_card(s, p));
     col().key("root").w_full().h_full().padding(space::S6).gap(space::S3).fill(p.t.bg)
         .child(header)
         .child(cards)
@@ -49,6 +51,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(s.sd_install.as_ref().map(|plan| sd_sheet(s, plan, p)))
         .children(s.settings_restore.as_ref().map(|(backup, plan)| settings_sheet(s, backup, plan, p)))
         .children(s.wifi_change.as_ref().map(|change| wifi_sheet(s, change, p)))
+        .children(s.card_restore.as_ref().map(|plan| guided::card_restore_sheet(s, plan, p)))
 }
 
 /// CrossInk's web API over Wi-Fi. The reader must show File Transfer, on the same network as
@@ -490,7 +493,7 @@ fn full_flash_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
 }
 
 /// A modal sheet that shows `confirm` only when there is no `refusal`.
-fn sheet(p: Paint, title: &'static str, body: String, refusal: Option<String>, confirm: El, cancel: fn(&mut State)) -> El {
+pub(crate) fn sheet(p: Paint, title: &'static str, body: String, refusal: Option<String>, confirm: El, cancel: fn(&mut State)) -> El {
     let mut actions = row().key("confirm-actions").w_full().justify_end().gap(space::S2)
         .child(el().key("confirm-cancel").role("button").label("Cancel").focusable(true).h(30.0).px(space::S3).center()
             .radius(radius::MD).fill(p.t.control_track).hover(p.t.hover).press(p.t.press).on_press(cancel)
@@ -507,25 +510,25 @@ fn sheet(p: Paint, title: &'static str, body: String, refusal: Option<String>, c
             .child(actions))
 }
 
-fn card(p: Paint, key: &'static str, title: &'static str) -> El {
+pub(crate) fn card(p: Paint, key: &'static str, title: &'static str) -> El {
     col().key(key).w_full().padding(space::S3).gap(space::S2).radius(radius::LG).fill(p.t.card).border(1.0, p.t.card_border)
         .child(text(title).font(type_::SECTION).color(p.t.text_secondary))
 }
 
-fn fact(p: Paint, key: &'static str, label: &'static str, value: &str) -> El {
+pub(crate) fn fact(p: Paint, key: &'static str, label: &'static str, value: &str) -> El {
     row().key(key).w_full().gap(space::S3)
         .child(text(label).w(90.0).font(type_::LABEL).color(p.t.text_secondary))
         .child(text(value.to_string()).font(type_::BODY.mono()).color(p.t.text).selectable(true))
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Plain,
     Primary,
     Danger,
 }
 
-fn button(p: Paint, key: &'static str, label: &'static str, kind: Kind, enabled: bool, action: fn(&mut State, &mut rune::Tx)) -> El {
+pub(crate) fn button(p: Paint, key: &'static str, label: &'static str, kind: Kind, enabled: bool, action: fn(&mut State, &mut rune::Tx)) -> El {
     let (fill, ink) = match kind {
         Kind::Plain => (p.t.control_track, p.t.text),
         Kind::Primary => (p.accent, Color::WHITE),
@@ -537,7 +540,7 @@ fn button(p: Paint, key: &'static str, label: &'static str, kind: Kind, enabled:
     if enabled { b.focusable(true).hover(fill.alpha(0.85)).press(p.t.press).on_press(action) } else { b }
 }
 
-fn mib(bytes: u64) -> String {
+pub(crate) fn mib(bytes: u64) -> String {
     format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
 }
 
@@ -546,6 +549,33 @@ type Scene = (&'static str, fn(&mut State));
 /// Headless snapshot states with made-up port and device data.
 pub const SCENES: &[Scene] = &[
     ("detected", |s| demo_device(s)),
+    ("setup-crossink", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        let mut flow = xteink_core::setup::Flow::new(xteink_core::setup::Choice::CrossInk);
+        flow.finish(xteink_core::setup::Step::Backup);
+        flow.finish(xteink_core::setup::Step::Firmware);
+        s.flow = Some(flow);
+    }),
+    ("setup-stock", |s| {
+        demo_device(s);
+        s.flow = Some(xteink_core::setup::Flow::new(xteink_core::setup::Choice::Stock));
+    }),
+    ("whole-restore", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        s.whole = Some(crate::guided::Whole::Restoring(demo_setup()));
+    }),
+    ("confirm-card-restore", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        s.whole = Some(crate::guided::Whole::Restoring(demo_setup()));
+        s.card_restore = Some(xteink_core::setup_backup::CardPlan {
+            files: 9,
+            bytes: 48 << 20,
+            replaces: vec!["dictionaries/wikdict-en-vi.zip".into(), ".sleep/cat.bmp".into()],
+        });
+    }),
     ("backing-up", |s| {
         demo_device(s);
         s.busy = Some(crate::Busy {
@@ -728,6 +758,20 @@ fn demo_device(s: &mut State) {
     s.model = Some(Model::X4);
     s.guard = Some(Ok("x4-aabbccddeeff-1766200000.bin".into()));
     s.notice = None;
+}
+
+fn demo_setup() -> xteink_core::setup_backup::SetupBackup {
+    let file = |path: &str, len: u64| xteink_core::setup_backup::CardFile { path: path.into(), len, sha256: String::new() };
+    xteink_core::setup_backup::SetupBackup {
+        dir: "~/Library/Application Support/xteink-desktop/backups/setups/aabbccddeeff-1766300000".into(),
+        manifest: xteink_core::setup_backup::Manifest {
+            created_unix: 1_766_300_000,
+            mac: "AA:BB:CC:DD:EE:FF".into(),
+            flash: "flash.json".into(),
+            settings: Some("settings.json".into()),
+            card: vec![file(".fonts/Literata/Literata-Regular.cpfont", 6 << 20), file("dictionaries/wikdict-en-vi.zip", 3 << 20)],
+        },
+    }
 }
 
 fn demo_web(s: &mut State) {

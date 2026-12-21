@@ -6,11 +6,13 @@
 
 #![forbid(unsafe_code)]
 
+mod guided;
 mod view;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use guided::Whole;
 use rune::{App, AppSpec, FileDialogOptions, TextEdit, Tx, WakeKey, Waker};
 use xteink_core::backup::{self, Backup};
 use xteink_core::catalog::{self, Collection, Package};
@@ -18,6 +20,8 @@ use xteink_core::device::{Device, DeviceInfo, Model, Progress};
 use xteink_core::firmware::{self, Firmware, TableChoice};
 use xteink_core::ports::{self, Port};
 use xteink_core::sdcard::{self, Install, Kind, Target};
+use xteink_core::setup::{Flow, Step};
+use xteink_core::setup_backup::{CardPlan, SetupBackup};
 use xteink_core::stock;
 use xteink_core::web::{self, Network, Plan, Reader, Restored, SettingsBackup};
 
@@ -63,6 +67,11 @@ pub struct State {
     settings_restore: Option<(SettingsBackup, Plan)>,
     /// A Wi-Fi network change waiting for the user to confirm it.
     wifi_change: Option<WifiChange>,
+    /// The guided setup for the firmware the user picked.
+    flow: Option<Flow>,
+    whole: Option<Whole>,
+    /// A whole-setup card restore waiting for the user to confirm it.
+    card_restore: Option<CardPlan>,
     notice: Option<Notice>,
     events: Receiver<Event>,
     sender: Sender<Event>,
@@ -118,7 +127,16 @@ enum Event {
     Installed(Result<u32, String>),
     /// XTEINK's full image was written over the whole flash.
     FullFlashed(Result<(), String>),
-    Copied(Result<String, String>),
+    /// What was copied to the card, so the guided setup knows which step finished.
+    Copied(Kind, Result<String, String>),
+    /// A CrossInk or CrossPoint release downloaded from GitHub, ready for the install sheet.
+    Official(Result<Firmware, String>),
+    /// A new whole-setup backup, with the flash image's file name for the flashing guard.
+    SetupStarted(Result<(SetupBackup, String), String>),
+    /// A part added to the whole-setup backup, with what to tell the user.
+    SetupSaved(Result<(SetupBackup, String), String>),
+    SetupOpened(Result<SetupBackup, String>),
+    CardRestored(Result<usize, String>),
     Listed(Collection, Result<Vec<Package>, String>),
     /// Stock firmware downloaded from XTEINK, ready for the install sheet.
     Stock(Result<(Firmware, Option<stock::Mismatch>), String>),
@@ -160,6 +178,9 @@ impl State {
             web: None,
             settings_restore: None,
             wifi_change: None,
+            flow: None,
+            whole: None,
+            card_restore: None,
             notice: None,
             events,
             sender,
@@ -325,7 +346,7 @@ impl State {
         let (Some(plan), Some(card)) = (self.sd_install.take(), self.card.clone()) else { return };
         self.spawn_job("Copying to the SD card", "Keep the drive connected until this finishes.", move |_| {
             let result = sdcard::apply(&card, &plan).map(|()| format!("{} copied to {} and verified.", plan.name, plan.dest.display()));
-            Event::Copied(result.map_err(|e| e.to_string()))
+            Event::Copied(plan.kind, result.map_err(|e| e.to_string()))
         });
     }
 
@@ -446,9 +467,29 @@ impl State {
     }
 
     /// The only Wi-Fi job that reads the address field.
+    ///
+    /// On the X4 Classic, the reader refused connections for a few minutes after File Transfer
+    /// showed its address, and `crosspoint.local` sometimes did not resolve. So Connect tries 6
+    /// times, 10 s apart, and later jobs use the IP address the reader reports instead of the name.
     fn connect_web(&mut self) {
         let host = self.host.text.trim().to_string();
-        self.spawn_web(host, "Connecting to the reader over Wi-Fi", |reader, host, _| Event::Web(read_web(&reader, host)));
+        self.spawn_web(host, "Connecting to the reader over Wi-Fi", |reader, host, _| {
+            let mut tries = 0;
+            loop {
+                tries += 1;
+                match read_web(&reader, host.clone()) {
+                    Err(_) if tries < 6 => std::thread::sleep(std::time::Duration::from_secs(10)),
+                    result => {
+                        return Event::Web(result.map(|mut connected| {
+                            if !connected.status.ip.is_empty() {
+                                connected.host = connected.status.ip.clone();
+                            }
+                            connected
+                        }));
+                    }
+                }
+            }
+        });
     }
 
     fn back_up_settings(&mut self) {
@@ -468,16 +509,20 @@ impl State {
         }
         .filter("Settings backup", &["json"]);
         tx.open_file(options, |s: &mut State, answer, _| match answer {
-            Ok(Some(path)) => s.spawn_connected("Comparing settings", move |reader, _, _| {
-                let planned = SettingsBackup::load(&path).and_then(|backup| {
-                    web::check_restore_target(&backup, &reader.status()?)?;
-                    let plan = web::plan_restore(&backup.settings, &reader.settings()?);
-                    Ok((backup, plan))
-                });
-                Event::SettingsPlanned(planned.map_err(|e| e.to_string()))
-            }),
+            Ok(Some(path)) => s.plan_settings_restore(path),
             Ok(None) => {}
             Err(e) => s.notice = Some(Notice::Error(e.to_string())),
+        });
+    }
+
+    fn plan_settings_restore(&mut self, path: PathBuf) {
+        self.spawn_connected("Comparing settings", move |reader, _, _| {
+            let planned = SettingsBackup::load(&path).and_then(|backup| {
+                web::check_restore_target(&backup, &reader.status()?)?;
+                let plan = web::plan_restore(&backup.settings, &reader.settings()?);
+                Ok((backup, plan))
+            });
+            Event::SettingsPlanned(planned.map_err(|e| e.to_string()))
         });
     }
 
@@ -538,6 +583,7 @@ impl State {
                 self.guard = Some(guard);
             }
             Event::BackedUp(Ok(done)) => {
+                self.advance(Step::Backup);
                 self.guard = Some(Ok(done.manifest.image.clone()));
                 self.notice = Some(Notice::Ok(format!("Backup saved and verified: {}", done.manifest_path.display())));
             }
@@ -545,6 +591,7 @@ impl State {
                 self.notice = Some(Notice::Ok("Restore written and verified. The reader restarts now.".into()));
             }
             Event::Installed(Ok(slot)) => {
+                self.advance(Step::Firmware);
                 self.notice = Some(Notice::Ok(format!(
                     "Firmware written to app slot {slot} and verified. The reader restarts into it. To go back, restore your backup."
                 )));
@@ -569,12 +616,14 @@ impl State {
                 }
             }
             Event::FullFlashed(Ok(())) => {
+                self.advance(Step::Firmware);
                 self.notice = Some(Notice::Ok(
                     "XTEINK's full image written and verified. Restart the reader if it does not restart; it starts stock firmware as from the factory. To go back, restore your backup.".into(),
                 ));
             }
             Event::Web(Ok(read)) => self.web = Some(read),
             Event::WifiChanged(done, Ok(read)) => {
+                self.advance(Step::Wifi);
                 self.web = Some(read);
                 self.notice = Some(Notice::Ok(done));
             }
@@ -585,15 +634,42 @@ impl State {
                 )));
             }
             Event::SettingsPlanned(Ok(planned)) => self.settings_restore = Some(planned),
-            Event::SettingsRestored(Ok(done)) => self.notice = Some(restored_notice(&done)),
-            Event::Copied(Ok(line)) => {
+            Event::SettingsRestored(Ok(done)) => {
+                self.advance(Step::Settings);
+                self.notice = Some(restored_notice(&done));
+            }
+            Event::Official(Ok(firmware)) => self.install = Some(firmware),
+            Event::SetupStarted(Ok((setup, image))) => {
+                self.advance(Step::Backup);
+                self.guard = Some(Ok(image));
+                self.whole = Some(Whole::Building(setup));
+            }
+            Event::SetupSaved(Ok((setup, line))) => {
+                self.whole = Some(Whole::Building(setup));
+                self.notice = Some(Notice::Ok(line));
+            }
+            Event::SetupOpened(Ok(setup)) => self.whole = Some(Whole::Restoring(setup)),
+            Event::CardRestored(Ok(count)) => {
+                self.notice = Some(Notice::Ok(format!("{count} file(s) copied to the card and verified. Eject the drive, then restart the reader.")));
+            }
+            Event::Copied(kind, Ok(line)) => {
+                self.advance(match kind {
+                    Kind::Font => Step::Fonts,
+                    Kind::Dictionary => Step::Dictionary,
+                    Kind::SleepImage => Step::SleepImage,
+                });
                 self.notice = Some(Notice::Ok(format!("{line} Eject the drive, then restart the reader so it finds the new files.")));
             }
             Event::Info(Err(e))
             | Event::BackedUp(Err(e))
             | Event::Restored(Err(e))
             | Event::Installed(Err(e))
-            | Event::Copied(Err(e))
+            | Event::Copied(_, Err(e))
+            | Event::Official(Err(e))
+            | Event::SetupStarted(Err(e))
+            | Event::SetupSaved(Err(e))
+            | Event::SetupOpened(Err(e))
+            | Event::CardRestored(Err(e))
             | Event::Downloaded(_, Err(e))
             | Event::Web(Err(e))
             | Event::WifiChanged(_, Err(e))

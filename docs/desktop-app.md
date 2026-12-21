@@ -29,7 +29,29 @@ cargo test -p xteink-core              # unit tests for the device logic
 
 The first build downloads and compiles Rune, which takes several minutes.
 
-## Install a release (Phase 6)
+## Install the app in one line
+
+On an Apple silicon Mac, run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jellydn/my-xteink/main/install.sh | bash
+```
+
+[`install.sh`](../install.sh) reads the latest GitHub release, downloads its ZIP and
+`SHA256SUMS.txt`, and stops if the checksum does not match. It then puts **XTEINK Desktop** in
+`~/Applications` and removes the quarantine flag, so the app opens without the steps below. It
+never connects to a reader. To review it first:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jellydn/my-xteink/main/install.sh -o install.sh
+less install.sh
+bash install.sh --dry-run
+bash install.sh                       # or: --version v0.1.0, --dir /Applications
+```
+
+Run it again to update. It replaces the installed app; your backups stay in their folder.
+
+## Install a release by hand (Phase 6)
 
 Each `v*` tag runs [`.github/workflows/release.yml`](../.github/workflows/release.yml) on a
 macOS runner. It publishes `XTEINK-Desktop-<version>-macos-arm64.dmg`, a `.zip` of the same app,
@@ -62,6 +84,65 @@ rune bundle -p xteink-desktop --format app-zip,dmg --sign-identity -
 ```
 
 The files are in `app/target/bundle/`.
+
+## Guided setup
+
+The **Guided setup** section is at the top of the window. Choose the firmware you want: CrossInk,
+CrossPoint or XTEINK stock. The app lists that firmware's steps in order and shows what to do and
+a button for the step to do now:
+
+| Step | CrossInk | CrossPoint | Stock |
+| --- | --- | --- | --- |
+| 1. Back up the flash | yes | yes | yes |
+| 2. Install the firmware | latest [CrossInk release](https://github.com/uxjulia/CrossInk/releases) | latest [CrossPoint release](https://github.com/crosspoint-reader/crosspoint-reader/releases) | XTEINK's latest stock image |
+| 3–5. Fonts, dictionary, sleep image | CrossInk layout | CrossInk layout | stock layout (wallpaper) |
+| 6. Wi-Fi | in the app (Wi-Fi section) | on the reader | on the reader |
+| 7. Settings | restore a settings backup | — | — |
+
+The flow does not write anything itself. Each button opens the same action as elsewhere in the
+window, with the same checks and the same confirmation sheet. The rules:
+
+- The steps go in order. A step is ready only when each step before it is done or skipped.
+- **The backup cannot be skipped.** **Use verified backup** counts a verified backup of this
+  reader that you already have.
+- The firmware step downloads the release file for the model you chose, then opens the install
+  sheet. It needs the flashing guard like **Install firmware…**. Skip it if the reader already
+  runs that firmware.
+- CrossPoint does not write its model into its image, so **Install firmware…** refuses a
+  CrossPoint file chosen from disk on an X4 Classic or X4 Pro. The guided step accepts it only
+  when it downloaded the file from the official CrossPoint release, which names the model in the
+  file name (`crosspoint-<version>-x4c.bin`, `-x4pro.bin`). An image that names another model is
+  still refused.
+- A step finishes when its action succeeds. The same action from another section, such as a font
+  added in the SD card section, does not move the flow.
+
+## Whole setup backup
+
+**Back up whole setup** keeps the reader's flash, its CrossInk settings and the SD card's setup
+folders (`.fonts`, `fonts`, `.dictionaries`, `dictionaries`, `.sleep`, `sleep`, `wallpaper`) in
+one folder: `<backup folder>/setups/<mac>-<time>/`. Books and reading progress are not included.
+
+The reader cannot be in all modes at once, so the backup goes in parts:
+
+1. **Back up whole setup** with the cable connected. It makes a new verified flash backup and puts
+   a copy in the setup folder, so the folder still works when you move it to another Mac.
+2. **Add SD card**: put the reader in USB Drive mode (stock: USB Mode) and choose its card.
+3. **Add settings** (CrossInk only): connect over Wi-Fi in the Wi-Fi section.
+4. **Finish.** You can leave out step 2 or 3.
+
+`setup.json` lists every file with its size and SHA-256. It is written again after each part.
+
+**Restore whole setup…** opens a `setup.json` and checks every file's checksum before it shows
+anything. Restore in this order; each part asks first:
+
+1. **Flash…** opens the usual restore sheet. It refuses a backup from another reader.
+2. **SD card…** shows how many files it copies and which files on the card it replaces. Files the
+   backup does not hold stay on the card. Each file is read back and checked.
+3. **Settings…** opens the usual settings restore sheet.
+
+A restore writes only under the setup folders. It refuses a `setup.json` that names any other
+path, because setup backups are files people share. A setup backup holds settings such as the
+device name; keep it private.
 
 ## Use it
 
@@ -293,8 +374,9 @@ Stock firmware and CrossPoint builds without this API are not supported here.
    For the hotspot, join it on the Mac.
 2. Type the address that the reader shows, or keep `crosspoint.local`, and click **Connect**.
    The card shows the CrossInk version, the mode and the saved networks.
-   All later actions go to the address that **Connect** used. If you change the address,
-   click **Connect** again.
+   **Connect** tries 6 times, 10 s apart, because the reader can refuse connections for a few
+   minutes after File Transfer starts. All later actions go to the IP address that the reader
+   reported, not to the address field. If you change the address, click **Connect** again.
 3. Choose what to do:
    - **Save network…** adds the network typed in the form. If the reader already has that name,
      the app updates it, and an empty password field keeps the saved password. A sheet shows
@@ -323,8 +405,8 @@ Limits that come from CrossInk's API:
 Tested on the X4 Classic with CrossInk 2.1.0 RC-2 on 2026-12-21: connect, settings backup,
 restore of two changed settings, and adding and removing a test network all passed (see
 [the record](../experiments/x4c-phase5-wifi-settings.md)). Right after File Transfer showed its
-address, the reader refused connections for a few minutes, then answered; if **Connect** fails,
-wait a minute and try again. A settings backup does not store the reader's IP address, but it
+address, the reader refused connections for a few minutes, then answered; **Connect** now
+retries, and if it still fails, wait a minute and click it again. A settings backup does not store the reader's IP address, but it
 holds other settings, such as the device name, so keep it private. CrossInk 2.1.0 always sends the
 KOReader password blank.
 
@@ -408,6 +490,16 @@ shows the old list until the window shows or `snap` forces a frame. A user never
 stale list, because a covered window shows nothing.
 
 ## Known limits and open questions
+
+- **Slow web server start and slow Wi-Fi list (CrossInk 2.1.0 RC-2).** CrossInk's source at
+  `4eefdc6` does not explain either delay. The reader shows its address only after its web server
+  listens, the network list comes from memory, and saving a network does not scan or restart
+  Wi-Fi. The web server is single-threaded and serves one connection at a time, with 5 s waits
+  for a slow client, so a request can wait behind another. That fits the 10–25 s list update but
+  is not proven. The refused connections after File Transfer started are also unexplained; a
+  stale `crosspoint.local` answer on the Mac is one possibility. The app now retries **Connect**
+  6 times, 10 s apart, and uses the IP address the reader reports for every later request. A
+  serial log from the reader during a slow request would settle both.
 
 - On the X4 Classic, stock firmware and CrossInk both keep USB on the Serial/JTAG controller, so
   **Read chip info** works without a boot key. A community report says the X4 Pro may move USB
