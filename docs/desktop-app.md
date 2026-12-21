@@ -134,10 +134,12 @@ firmware…**: a verified backup of this device and a chosen model.
      the chip's download mode is in ROM, so it usually still connects, and **Restore from
      backup…** puts the old flash back. Tested on the X4 Classic on 2026-12-20 (see
      [the run](../experiments/x4c-stock-fullflash.md)): Licorice 20261124 booted after one
-     restart by hand, and its own update then installed Licorice 20261218 over Wi-Fi. **While
-     stock firmware runs, the reader shows no USB serial port**, so the app cannot back it up or
-     install anything until the reader is started in ROM download mode. How to enter that mode on
-     the X4 Classic is not known yet.
+     restart by hand, and its own update then installed Licorice 20261218 over Wi-Fi. Right after
+     the full flash, stock 20261124 showed **no USB serial port**, so the app could not reach the
+     reader. On 2026-12-21, with Licorice 20261218, the reader showed its port (`303A:1001`), and
+     Read chip info worked. Why the two differ is not known. If no port appears, the app cannot
+     back up the reader or install anything until it is started in ROM download mode, and how to
+     enter that mode on the X4 Classic is not known yet.
    - **Cancel**.
 
    The X4 Classic tested on 2026-12-20 has this mismatch: its factory table has `spiffs` at

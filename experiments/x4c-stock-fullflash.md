@@ -163,3 +163,27 @@ At 11:53 PM the About screen showed **Version XT Licorice 20261218**. The owner 
 - No backup holds stock firmware yet.
 - All backups are on the owner's Mac under `~/Library/Application Support/xteink-desktop/backups/`.
   Do not publish them: they contain Wi-Fi credentials and settings.
+
+## Port list follows plug and unplug
+
+Date: 2026-12-21. App: `xteink-desktop` at 4c1491a (draft PR #4), which rescans the ports every
+2 s while no job runs. Result: **pass for a reader port; the non-reader case is not tested.**
+
+Method: a script read `/dev/cu.*` and the app's port list (through its inspect socket) every
+0.5 s and logged each change. Nobody pressed Rescan. Timings are from that log, so they are exact
+to about 0.5 s.
+
+| Step | What happened | Time to update the list | Result |
+|---|---|---|---|
+| 1. Nothing connected | The app said "No USB serial ports". `/dev/cu.*` held only the Bluetooth and debug-console ports, which are not USB. | — | Pass |
+| 2. Plug in | `/dev/cu.usbmodem2101` appeared, `303A:1001`, "USB JTAG/serial debug unit". The app listed it as Espressif USB-Serial/JTAG and selected it. | Same 0.5 s sample as `/dev/cu.*` | Pass |
+| 3. Unplug | The port left `/dev/cu.*`, then the app's list, which went back to "No USB serial ports". The device facts were cleared. | 0.6 s | Pass |
+| 4. Repeat | Not done. | — | — |
+
+- **The device plugged in was the X4 Classic, not a USB-UART adapter.** The owner has no
+  non-reader adapter, so the case "listed as other USB device, not selected" is not tested.
+- **The X4 Classic showed `303A:1001` on Licorice 20261218.** On 2026-12-20, while stock
+  20261124 ran, it showed no USB serial port. Why it shows one now (the newer firmware, or a mode
+  the reader was in) is not known.
+- The owner pressed **Read chip info** while it was connected: esp32s3 v0.2, 16 MiB flash. The
+  MAC matched the verified step 1 backup.
