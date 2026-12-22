@@ -838,14 +838,14 @@ pub const SCENES: &[Scene] = &[
     ("backup-list", |s| {
         demo_device(s);
         let mut stock = demo_backup("AA:BB:CC:DD:EE:FF");
-        stock.manifest.created_unix = 1_766_000_000;
+        stock.manifest.created_unix = 1_797_579_200;
         stock.manifest.firmware = Some("XTEINK stock Licorice 20261218".into());
         stock.manifest.label = Some("as delivered".into());
         stock.manifest.image = "x4-aabbccddeeff-20261218-073320-xteink-stock-licorice-20261218.bin".into();
         let mut old = demo_backup("AA:BB:CC:DD:EE:FF");
-        old.manifest.created_unix = 1_765_900_000;
+        old.manifest.created_unix = 1_797_464_800;
         old.manifest.firmware = None;
-        old.manifest.image = "x4-aabbccddeeff-1765900000.bin".into();
+        old.manifest.image = "x4-aabbccddeeff-1797464800.bin".into();
         s.backups = Some(Some(vec![demo_backup("AA:BB:CC:DD:EE:FF"), stock, old]));
     }),
     ("inky-downloading", |s| {
@@ -901,6 +901,10 @@ pub const SCENES: &[Scene] = &[
         // A backup of this X4 Classic, so the restore sheet it opens has no chip refusal.
         stock_backup.manifest.chip = "esp32s3".into();
         stock_backup.manifest.chip_revision = Some("v0.2".into());
+        // stock_backup() offers only a backup that does not boot CrossInk.
+        stock_backup.manifest.firmware = Some("XTEINK stock Licorice 20261218".into());
+        stock_backup.manifest.created_unix = 1_797_579_200;
+        stock_backup.manifest.image = "x4-aabbccddeeff-20261218-073320-xteink-stock-licorice-20261218.bin".into();
         let stock_backup = Some(stock_backup);
         s.stock_mismatch = Some((firmware, xteink_core::stock::Mismatch {
             change: xteink_core::firmware::Repartition {
@@ -1121,7 +1125,7 @@ fn demo_backup(mac: &str) -> Backup {
         manifest: xteink_core::backup::Manifest {
             format: xteink_core::backup::MANIFEST_FORMAT,
             tool: "xteink-desktop 0.1.0".into(),
-            created_unix: 1_766_200_000,
+            created_unix: 1_797_761_200,
             chip: "esp32c3".into(),
             chip_revision: Some("v0.4".into()),
             mac: mac.into(),
