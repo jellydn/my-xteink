@@ -1937,6 +1937,12 @@ pub const SCENES: &[Scene] = &[
         demo_device(s);
         s.update = demo_update();
     }),
+    ("update-check-failed", |s| {
+        demo_device(s);
+        s.notice = Some(crate::Notice::Error(crate::start_check_failed(
+            "Cannot check for updates: http status: 403",
+        )));
+    }),
     ("update-installed", |s| {
         demo_device(s);
         s.update = demo_update();

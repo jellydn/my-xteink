@@ -60,8 +60,10 @@ below). An update replaces the installed app; your backups stay in their folder.
 
 ## Update the app
 
-At start, the app asks GitHub for this repository's latest release. It says nothing when it is
-offline or has the latest version. **Check for updates** in the header asks again and shows
+At start, the app asks GitHub for this repository's latest release. It says nothing when it has
+the latest version. When the check fails, a red line at the bottom says why, such as no internet
+connection or GitHub's limit of 60 update checks an hour from one network (HTTP 403). That line
+does not replace another message. **Check for updates** in the header asks again and shows
 the answer. When a newer release exists, a bar under the header shows its version, **What's
 new** (opens the release page) and **Install update**:
 
@@ -621,7 +623,7 @@ cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 Scenes: `detected`, `firmware-beta`, `firmware-no-model`, `confirm-no-backup`, `firmware-no-backup`, `setup-crossink`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `backup-list`, `confirm-restore`, `wrong-device`, `no-backup`,
 `confirm-install`, `confirm-stock`, `stock-mismatch`, `confirm-full-flash`, `confirm-repartition`,
 `pick-model`, `wrong-model`, `sd-card`, `sd-card-stock`, `confirm-stock-dictionary`, `inky-catalog`, `inky-downloading`, `sd-copying`, `confirm-dictionary`, `wifi`,
-`confirm-settings-restore`, `confirm-wifi`, `update-available`, `update-installed`.
+`confirm-settings-restore`, `confirm-wifi`, `update-available`, `update-check-failed`, `update-installed`.
 
 To test the port list as a device is plugged in and unplugged, keep the window visible on an
 unlocked screen. Rune still runs the 2-second port check while the window is covered, minimised

@@ -909,7 +909,11 @@ impl State {
                         )))
                     }
                     Err(e) if asked => self.notice = Some(Notice::Error(e)),
-                    // At start, an offline computer or GitHub's rate limit is not worth a message.
+                    // At start, the user did not ask, so the line must not replace another
+                    // message. It still shows: a silent failure looks like "no update".
+                    Err(e) if self.notice.is_none() && self.busy.is_none() => {
+                        self.notice = Some(Notice::Error(start_check_failed(&e)))
+                    }
                     _ => {}
                 }
                 return;
@@ -1064,6 +1068,17 @@ impl State {
             }
         }
     }
+}
+
+/// The notice for a start-up update check that failed. GitHub answers 403 or 429 when a network
+/// has used up its 60 unauthenticated API calls for the hour.
+fn start_check_failed(error: &str) -> String {
+    let why = if error.contains("403") || error.contains("429") {
+        " GitHub limits update checks from one network to 60 an hour; try again later."
+    } else {
+        " Check the internet connection."
+    };
+    format!("{error}.{why} Click Check for updates to try again.")
 }
 
 /// The reader's own IP address to use instead of `host`, or `None` to keep `host`. Only a
