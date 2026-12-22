@@ -42,9 +42,14 @@ pub struct State {
     no_backup: bool,
     /// The "Install without backup" danger sheet is open.
     confirm_no_backup: bool,
-    /// The flashing guard's answer for `device`: the verified backup's file name, or why not.
+    /// The flashing guard's answer for `device`: the verified backup's title, or why not.
     guard: Option<Result<String, String>>,
     busy: Option<Busy>,
+    /// The user's optional note for the next full-flash backup.
+    backup_label: TextEdit,
+    /// The open backup list: the connected reader's backups, or all of them before Read chip
+    /// info. `None` inside while the list loads.
+    backups: Option<Option<Vec<Backup>>>,
     /// A restore that waits for the user to confirm the erase.
     confirm: Option<Backup>,
     /// A firmware install that waits for the user to confirm it.
@@ -135,7 +140,7 @@ pub enum WifiChange {
 }
 
 struct Busy {
-    what: &'static str,
+    what: String,
     progress: Option<Progress>,
     /// What the user must keep connected meanwhile: the cable for device jobs, the reader's
     /// File Transfer screen for Wi-Fi jobs. Empty when nothing needs to stay connected.
@@ -168,15 +173,17 @@ enum Event {
     Found(Choice, Channel, Option<Model>, Result<Found, String>),
     /// A CrossInk or CrossPoint release downloaded from GitHub, ready for the install sheet.
     Official(Result<Firmware, String>),
-    /// A new whole-setup backup, with the flash image's file name for the flashing guard.
+    /// A new whole-setup backup, with the flash backup's title for the flashing guard.
     SetupStarted(Result<(SetupBackup, String), String>),
     /// A part added to the whole-setup backup, with what to tell the user.
     SetupSaved(Result<(SetupBackup, String), String>),
     SetupOpened(Result<Whole, String>),
-    /// A verified flash backup the user picked for the guided backup step, by image name.
+    /// A verified flash backup the user picked for the guided backup step, by title.
     BackupChosen(Result<String, String>),
     CardRestored(Result<usize, String>),
     Listed(Collection, Result<Vec<Package>, String>),
+    /// The backups for the backup list.
+    Backups(Vec<Backup>),
     /// Stock firmware downloaded from XTEINK, ready for the install sheet.
     Stock(Result<(Firmware, Option<stock::Mismatch>), String>),
     /// The folder a catalog package was unpacked into.
@@ -207,6 +214,8 @@ impl State {
             confirm_no_backup: false,
             guard: None,
             busy: None,
+            backup_label: TextEdit::default(),
+            backups: None,
             confirm: None,
             install: None,
             stock_mismatch: None,
@@ -318,18 +327,18 @@ impl State {
     }
 
     /// Runs a device `job` on a worker thread with the selected port.
-    fn spawn(&mut self, what: &'static str, job: impl FnOnce(Port, PathBuf, &dyn Fn(Event)) -> Event + Send + 'static) {
+    fn spawn(&mut self, what: impl Into<String>, job: impl FnOnce(Port, PathBuf, &dyn Fn(Event)) -> Event + Send + 'static) {
         let Some(port) = self.port().cloned() else { return };
         let library = self.library.clone();
         self.spawn_job(what, CABLE, move |send| job(port, library, send));
     }
 
     /// Runs `job` on a worker thread with a channel back to `poll`. One job at a time.
-    fn spawn_job(&mut self, what: &'static str, hint: &'static str, job: impl FnOnce(&dyn Fn(Event)) -> Event + Send + 'static) {
+    fn spawn_job(&mut self, what: impl Into<String>, hint: &'static str, job: impl FnOnce(&dyn Fn(Event)) -> Event + Send + 'static) {
         if self.busy.is_some() {
             return;
         }
-        self.busy = Some(Busy { what, progress: None, hint });
+        self.busy = Some(Busy { what: what.into(), progress: None, hint });
         self.notice = None;
         let (sender, waker) = (self.sender.clone(), self.waker.clone());
         std::thread::spawn(move || {
@@ -409,16 +418,19 @@ impl State {
         let (collection, package) = (*collection, packages[index].clone());
         self.catalog = None;
         let cache = std::env::temp_dir().join("xteink-catalog");
-        self.spawn_job("Downloading from Inky", "", move |_| {
-            Event::Downloaded(collection, catalog::download(collection, &package, &cache).map_err(|e| e.to_string()))
+        self.spawn_job(format!("{} from Inky", package.filename), "", move |send| {
+            let result = catalog::download(collection, &package, &cache, &mut |p| send(Event::Progress(p)));
+            Event::Downloaded(collection, result.map_err(|e| e.to_string()))
         });
     }
 
     /// Called only from the SD-card confirmation sheet's button.
     fn sd_install_confirmed(&mut self) {
         let (Some(plan), Some(card)) = (self.sd_install.take(), self.card.clone()) else { return };
-        self.spawn_job("Copying to the SD card", "Keep the drive connected until this finishes.", move |_| {
-            let result = sdcard::apply(&card, &plan).map(|()| format!("{} copied to {} and verified.", plan.name, plan.dest.display()));
+        let what = format!("Copying {} to the SD card", plan.name);
+        self.spawn_job(what, "Keep the drive connected until this finishes.", move |send| {
+            let result = sdcard::apply(&card, &plan, &mut |p| send(Event::Progress(p)))
+                .map(|()| format!("{} copied to {} and verified.", plan.name, plan.dest.display()));
             Event::Copied(plan.kind, result.map_err(|e| e.to_string()))
         });
     }
@@ -430,13 +442,29 @@ impl State {
     }
 
     fn back_up(&mut self) {
-        self.spawn("Backing up full flash", |port, library, send| {
-            let result = backup::backup_device(&port, &library, &mut |p| send(Event::Progress(p)));
+        let label = self.backup_label.text.clone();
+        self.spawn("Backing up full flash", move |port, library, send| {
+            let result = backup::backup_device(&port, &library, Some(&label), &mut |p| send(Event::Progress(p)));
             Event::BackedUp(result.map_err(|e| e.to_string()))
         });
     }
 
+    /// Opens the backup list. Backups from 0.2.1 and older name no firmware, so listing reads
+    /// their images; that runs as a job.
+    fn open_backups(&mut self) {
+        let (library, mac) = (self.library.clone(), self.device.as_ref().map(|info| info.mac.clone()));
+        self.backups = Some(None);
+        self.spawn_job("Reading backups", "", move |_| {
+            Event::Backups(match mac {
+                Some(mac) => backup::backups_of(&library, &mac),
+                None => backup::list(&library),
+            })
+        });
+    }
+
+    /// For a backup outside the backup folder, such as one copied from another computer.
     fn choose_restore(&mut self, tx: &mut Tx) {
+        self.backups = None;
         let options = FileDialogOptions {
             title: "Choose a backup manifest".into(),
             directory: Some(self.library.clone()),
@@ -733,8 +761,9 @@ impl State {
             }
             Event::BackedUp(Ok(done)) => {
                 self.advance(Step::Backup);
-                self.guard = Some(Ok(done.manifest.image.clone()));
-                self.notice = Some(Notice::Ok(format!("Backup saved and verified: {}", done.manifest_path.display())));
+                self.guard = Some(Ok(done.manifest.title()));
+                self.backup_label = TextEdit::default();
+                self.notice = Some(Notice::Ok(format!("Backup saved and verified: {}. File: {}", done.manifest.title(), done.manifest_path.display())));
             }
             Event::Restored(Ok(())) => {
                 self.notice = Some(Notice::Ok("Restore written and verified. The reader restarts now.".into()));
@@ -747,6 +776,11 @@ impl State {
             }
             Event::Stock(Ok((firmware, None))) => self.install = Some(firmware),
             Event::Stock(Ok((firmware, Some(mismatch)))) => self.stock_mismatch = Some((firmware, mismatch)),
+            Event::Backups(found) => {
+                if self.backups.is_some() {
+                    self.backups = Some(Some(found));
+                }
+            }
             Event::Listed(collection, packages) => {
                 if let Some(open) = self.catalog.as_mut().filter(|c| c.collection == collection) {
                     open.packages = Some(packages);
@@ -796,10 +830,10 @@ impl State {
                     self.found = Some((model, found));
                 }
             }
-            Event::SetupStarted(Ok((setup, image))) => {
+            Event::SetupStarted(Ok((setup, title))) => {
                 // A verified backup of this reader, like Use verified backup.
                 self.finish_step(Step::Backup);
-                self.guard = Some(Ok(image));
+                self.guard = Some(Ok(title));
                 self.whole = Some(Whole::Building(setup));
             }
             Event::SetupSaved(Ok((setup, line))) => {
@@ -807,9 +841,9 @@ impl State {
                 self.notice = Some(Notice::Ok(line));
             }
             Event::SetupOpened(Ok(whole)) => self.whole = Some(whole),
-            Event::BackupChosen(Ok(image)) => {
+            Event::BackupChosen(Ok(title)) => {
                 self.finish_step(Step::Backup);
-                self.notice = Some(Notice::Ok(format!("Backup step done with the verified backup {image}. Flashing still checks it against the connected reader.")));
+                self.notice = Some(Notice::Ok(format!("Backup step done with the verified backup {title}. Flashing still checks it against the connected reader.")));
             }
             Event::CardRestored(Ok(count)) => {
                 self.notice = Some(Notice::Ok(format!("{count} file(s) copied to the card and verified. Eject the drive in Finder, then restart the reader.")));
@@ -882,7 +916,7 @@ fn read_info(port: &Port, library: &std::path::Path) -> xteink_core::Result<(Dev
     let info = device.info.clone();
     device.finish()?;
     let guard = backup::require_verified_backup(library, &info.mac)
-        .map(|found| found.manifest.image)
+        .map(|found| found.manifest.title())
         .map_err(|e| e.to_string());
     Ok((info, guard))
 }

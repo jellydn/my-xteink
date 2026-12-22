@@ -48,6 +48,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(update_banner(s, p))
         .child(cards)
         .children(status(s, p))
+        .children(s.backups.as_ref().map(|list| backups_sheet(s, list.as_deref(), p)))
         .children(s.confirm.as_ref().map(|chosen| confirm_sheet(s, chosen, p)))
         .children(s.install.as_ref().map(|chosen| install_sheet(s, chosen, p)))
         .children(s.stock_mismatch.as_ref().map(|(chosen, mismatch)| mismatch_sheet(chosen, mismatch, p)))
@@ -345,12 +346,20 @@ fn device_card(s: &State, p: Paint) -> El {
             .key("device-hint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary)],
         Some(info) => device_facts(s, info, p),
     };
+    // The backup's own name comes from its firmware and date; the label is for anything else.
+    let label = row().key("backup-label-row").w_full().gap(space::S3).center_y()
+        .child(text("Label").w(90.0).font(type_::LABEL).color(p.t.text_secondary))
+        .child(text_input(&s.backup_label, type_::BODY).key("backup-label").label("Backup label (optional)").single_line()
+            .placeholder("Optional, such as before the RC-3 test", p.t.text_secondary).color(p.t.text)
+            .grow(1.0).h(28.0).px(space::S2).radius(radius::MD).fill(p.t.control_track)
+            .on_edit(|s: &mut State| &mut s.backup_label));
     // Firmware installs are in the Firmware card; the restore stays with the backup it reads.
+    // The list needs no port, so the user can look at the backups before connecting.
     let actions = row().key("device-actions").gap(space::S2)
         .child(button(p, "read-info", "Read chip info", Kind::Plain, ready, |s: &mut State, _| s.read_info()))
         .child(button(p, "backup", "Back up full flash", Kind::Primary, ready, |s: &mut State, _| { s.guided = None; s.back_up() }))
-        .child(button(p, "restore", "Restore from backup…", Kind::Plain, ready, |s: &mut State, tx| s.choose_restore(tx)));
-    card(p, "device", "Device").children(body).child(actions)
+        .child(button(p, "restore", "Restore from backup…", Kind::Plain, s.busy.is_none(), |s: &mut State, _| s.open_backups()));
+    card(p, "device", "Device").children(body).child(label).child(actions)
 }
 
 /// Pick a firmware and channel, see its version, then download and install it. Every install
@@ -484,7 +493,7 @@ fn device_facts(s: &State, info: &DeviceInfo, p: Paint) -> Vec<El> {
         (_, None) => ("Choose X4 Classic or X4 Pro above. Both use this chip, so the app cannot tell; the model is on the label on the back of the reader.".to_string(), p.accent),
     };
     let guard = match &s.guard {
-        Some(Ok(image)) => (format!("Flashing allowed: verified backup {image}"), p.good),
+        Some(Ok(title)) => (format!("Flashing allowed: verified backup {title}"), p.good),
         Some(Err(why)) => (format!("Flashing blocked: {why}"), p.danger),
         None => ("Flashing guard not checked yet.".to_string(), p.t.text_secondary),
     };
@@ -512,10 +521,17 @@ fn model_picker(s: &State, info: &DeviceInfo, p: Paint) -> El {
 fn status(s: &State, p: Paint) -> Option<El> {
     if let Some(busy) = &s.busy {
         let (line, fraction) = match busy.progress {
+            Some(pr) if pr.step == Step::Verifying => (format!("{}: Verifying on device", busy.what), 1.0),
             Some(pr) => {
-                let step = match pr.step { Step::Reading => "Reading", Step::Writing => "Writing", Step::Verifying => "Verifying on device" };
-                let fraction = if pr.step == Step::Verifying || pr.total == 0 { 1.0 } else { pr.done as f32 / pr.total as f32 };
-                (format!("{}: {step} {} of {}", busy.what, mib(pr.done), mib(pr.total)), fraction)
+                let step = match pr.step {
+                    Step::Reading => "Reading",
+                    Step::Writing | Step::Verifying => "Writing",
+                    Step::Downloading => "Downloading",
+                    Step::Unpacking => "Checking and unpacking",
+                };
+                let fraction = if pr.total == 0 { 1.0 } else { pr.done as f32 / pr.total as f32 };
+                let percent = (fraction * 100.0).floor();
+                (format!("{}: {step} {} of {} ({percent}%)", busy.what, mib(pr.done), mib(pr.total)), fraction)
             }
             None => (format!("{}: starting…", busy.what), 0.0),
         };
@@ -535,14 +551,51 @@ fn status(s: &State, p: Paint) -> Option<El> {
     })
 }
 
+/// The backups the app keeps, newest first, named by firmware, date and label. Picking one
+/// opens the erase confirmation; the file chooser stays for backups kept elsewhere.
+fn backups_sheet(s: &State, list: Option<&[Backup]>, p: Paint) -> El {
+    let rows: Vec<El> = match list {
+        None => vec![text("Reading backups…").key("backups-loading").font(type_::BODY).color(p.t.text_secondary)],
+        Some([]) => vec![text("No backups in the backup folder yet. Click Back up full flash first, or choose a backup file.")
+            .key("backups-empty").w_full().wrap().font(type_::BODY).color(p.t.text_secondary)],
+        Some(list) => list.iter().enumerate().map(|(i, backup)| {
+            let m = &backup.manifest;
+            let chosen = backup.clone();
+            col().key(format!("backup-{i}")).role("button").label(m.title()).focusable(true)
+                .w_full().padding(space::S2).gap(space::S1).radius(radius::MD).fill(p.t.control_track).hover(p.t.hover).press(p.t.press)
+                .on_press(move |s: &mut State| { s.backups = None; s.confirm = Some(chosen.clone()) })
+                .child(text(m.title()).w_full().wrap().font(type_::BODY).color(p.t.text))
+                .child(text(format!("{} · {} · {}", m.mac, mib(m.flash_size.into()), m.image)).w_full().truncate().font(type_::LABEL).color(p.t.text_secondary))
+        }).collect(),
+    };
+    let scope = match &s.device {
+        Some(info) => format!("Backups of the reader {}, newest first.", info.mac),
+        None => "All backups, newest first. Read chip info first to see only this reader's.".to_string(),
+    };
+    let close = |s: &mut State| s.backups = None;
+    el().key("backdrop").absolute(0.0, 0.0).w_full().h_full().center().fill(Color::BLACK.alpha(0.4))
+        .child(col().key("backups").role("dialog").label("Backups").modal(true, close)
+            .w(480.0).h(560.0).padding(space::S6).gap(space::S3).fill(p.t.card).radius(radius::LG).border(1.0, p.t.card_border)
+            .child(text("Restore from backup").font(type_::TITLE).color(p.t.text))
+            .child(text(scope).w_full().wrap().font(type_::BODY).color(p.t.text_secondary))
+            .child(col().key("backup-list").w_full().grow(1.0).gap(space::S2).scroll(ScrollSpec::default()).children(rows))
+            .child(text("Choose a backup. The next sheet asks before anything is erased.").w_full().wrap().font(type_::LABEL).color(p.t.text_secondary))
+            .child(row().w_full().gap(space::S2)
+                .child(button(p, "backups-file", "Choose file…", Kind::Plain, true, |s: &mut State, tx| s.choose_restore(tx)))
+                .child(el().grow(1.0))
+                .child(el().key("backups-close").role("button").label("Close").focusable(true).h(30.0).px(space::S3).center()
+                    .radius(radius::MD).fill(p.t.control_track).hover(p.t.hover).press(p.t.press).on_press(close)
+                    .child(text("Close").font(type_::LABEL).color(p.t.text).a11y_hidden()))))
+}
+
 fn confirm_sheet(s: &State, chosen: &Backup, p: Paint) -> El {
     let m = &chosen.manifest;
     let port = s.port().map_or("no port selected", |port| port.name.as_str());
     let connected = s.device.as_ref().map_or("not read yet; checked before writing", |info| info.mac.as_str());
     let refusal = s.device.as_ref().and_then(|info| xteink_core::backup::check_restore_target(m, info).err()).map(|e| e.to_string());
     let body = format!(
-        "This erases all {} of flash on {port} and writes {} back.\n\nBackup from device {}.\nConnected device: {connected}.\n\nThe app checks the image SHA-256 and the device MAC before writing, and the device MD5 after.",
-        mib(m.flash_size.into()), m.image, m.mac
+        "This erases all {} of flash on {port} and writes this backup back:\n\n{}\nFile: {}\n\nBackup from device {}.\nConnected device: {connected}.\n\nThe app checks the image SHA-256 and the device MAC before writing, and the device MD5 after.",
+        mib(m.flash_size.into()), m.title(), m.image, m.mac
     );
     let erase = button(p, "confirm-erase", "Erase and restore", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.restore_confirmed());
     sheet(p, "Erase and restore the reader?", body, refusal, erase, |s| s.confirm = None)
@@ -577,7 +630,8 @@ fn mismatch_sheet(chosen: &Firmware, mismatch: &xteink_core::stock::Mismatch, p:
     let changes: Vec<String> = mismatch.change.changes.iter().map(|c| format!("• {c}")).collect();
     let restore = match &mismatch.stock_backup {
         Some(backup) => format!(
-            "Recommended: restore {}. It is the oldest verified backup of this reader that does not boot CrossInk, so it should hold its stock firmware, table and settings as they were then. Check its date before you confirm.",
+            "Recommended: restore {} ({}). It is the oldest verified backup of this reader that does not boot CrossInk, so it should hold its stock firmware, table and settings as they were then. Check its date before you confirm.",
+            backup.manifest.title(),
             backup.manifest.image
         ),
         None => "No verified backup of this reader boots stock firmware, so a restore is not offered.".to_string(),
@@ -696,8 +750,13 @@ pub(crate) fn button(p: Paint, key: &'static str, label: &'static str, kind: Kin
     if enabled { b.focusable(true).hover(fill.alpha(0.85)).press(p.t.press).on_press(action) } else { b }
 }
 
+/// A byte count for people: KiB below 1 MiB, so a small font pack does not read "0.1 MiB".
 pub(crate) fn mib(bytes: u64) -> String {
-    format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+    if bytes < 1 << 20 {
+        format!("{:.0} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+    }
 }
 
 type Scene = (&'static str, fn(&mut State));
@@ -771,9 +830,42 @@ pub const SCENES: &[Scene] = &[
     ("backing-up", |s| {
         demo_device(s);
         s.busy = Some(crate::Busy {
-            what: "Backing up full flash",
+            what: "Backing up full flash".into(),
             progress: Some(xteink_core::device::Progress { step: Step::Reading, done: 6 << 20, total: 16 << 20 }),
             hint: crate::CABLE,
+        });
+    }),
+    ("backup-list", |s| {
+        demo_device(s);
+        let mut stock = demo_backup("AA:BB:CC:DD:EE:FF");
+        stock.manifest.created_unix = 1_766_000_000;
+        stock.manifest.firmware = Some("XTEINK stock Licorice 20261218".into());
+        stock.manifest.label = Some("as delivered".into());
+        stock.manifest.image = "x4-aabbccddeeff-20261218-073320-xteink-stock-licorice-20261218.bin".into();
+        let mut old = demo_backup("AA:BB:CC:DD:EE:FF");
+        old.manifest.created_unix = 1_765_900_000;
+        old.manifest.firmware = None;
+        old.manifest.image = "x4-aabbccddeeff-1765900000.bin".into();
+        s.backups = Some(Some(vec![demo_backup("AA:BB:CC:DD:EE:FF"), stock, old]));
+    }),
+    ("inky-downloading", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        s.card_target = Some(Target::CrossInk);
+        s.busy = Some(crate::Busy {
+            what: "Oxford English.zip from Inky".into(),
+            progress: Some(xteink_core::device::Progress { step: Step::Downloading, done: 3_400_000, total: 11_602_309 }),
+            hint: "",
+        });
+    }),
+    ("sd-copying", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        s.card_target = Some(Target::CrossInk);
+        s.busy = Some(crate::Busy {
+            what: "Copying Oxford English to the SD card".into(),
+            progress: Some(xteink_core::device::Progress { step: Step::Writing, done: 24 << 20, total: 31 << 20 }),
+            hint: "Keep the drive connected until this finishes.",
         });
     }),
     ("confirm-restore", |s| {
@@ -976,7 +1068,7 @@ fn demo_device(s: &mut State) {
         features: vec!["WiFi".into(), "BLE".into(), "Embedded PSRAM 8MB (AP_3v3)".into()],
     });
     s.model = Some(Model::X4);
-    s.guard = Some(Ok("x4-aabbccddeeff-1766200000.bin".into()));
+    s.guard = Some(Ok(demo_backup("AA:BB:CC:DD:EE:FF").manifest.title()));
     s.notice = None;
 }
 
@@ -1023,7 +1115,7 @@ fn demo_stock(s: &mut State) {
 }
 
 fn demo_backup(mac: &str) -> Backup {
-    let stem = format!("x4-{}-1766200000", mac.replace(':', "").to_lowercase());
+    let stem = format!("x4-{}-20261220-100640-crossink-2.1.0-4eefdc6-rc", mac.replace(':', "").to_lowercase());
     Backup {
         manifest_path: format!("/tmp/{stem}.json").into(),
         manifest: xteink_core::backup::Manifest {
@@ -1037,6 +1129,8 @@ fn demo_backup(mac: &str) -> Backup {
             image: format!("{stem}.bin"),
             sha256: "0".repeat(64),
             md5: "0".repeat(32),
+            firmware: Some("CrossInk 2.1.0-4eefdc6-RC".into()),
+            label: None,
         },
     }
 }

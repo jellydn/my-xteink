@@ -37,16 +37,19 @@ What it does:
 
 - **Guided setup.** Choose a firmware, and the app lists its steps in order: backup, firmware,
   fonts, dictionary, sleep image, Wi-Fi and settings. The backup step cannot be skipped.
-- **Full-flash backup and restore.** A `.bin` image with a JSON manifest and SHA-256. A restore
-  checks the reader's MAC first and the flash's MD5 after.
+- **Full-flash backup and restore.** A `.bin` image with a JSON manifest and SHA-256. Each backup
+  is named by the firmware in it, its date and an optional label, such as "CrossInk
+  2.1.0-4eefdc6-RC · 21 Dec 2026, 16:05". Restore picks from that list. A restore checks the
+  reader's MAC first and the flash's MD5 after.
 - **Whole-setup backup.** The flash, the CrossInk settings and the SD card's font, dictionary and
   sleep-image folders in one folder, which you can restore to a new card.
 - **Firmware install.** In the Firmware card, pick CrossInk, CrossPoint or XTEINK stock, the
   Stable or Beta (RC) channel and your model, check the version and date, then download and
   install it. A file you choose works too. The backup is recommended; **Install without
   backup…** skips it after a danger confirmation.
-- **SD card and Wi-Fi.** Fonts and dictionaries from Inky's catalog, sleep images scaled to the
-  panel, and CrossInk's saved networks and settings over Wi-Fi.
+- **SD card and Wi-Fi.** Fonts and dictionaries from Inky's catalog, with download and copy
+  progress, sleep images scaled to the panel, and CrossInk's saved networks and settings over
+  Wi-Fi.
 
 Supported readers and firmware. Results apply to the one reader that was tested:
 

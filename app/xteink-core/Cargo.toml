@@ -21,6 +21,7 @@ md-5 = "0.10"
 # Inky's catalog: HTTPS downloads and zip extraction. Inflate only; nothing is compressed here.
 ureq = "3"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+jiff = "1.1.1"
 
 [dev-dependencies]
 tempfile = "3"

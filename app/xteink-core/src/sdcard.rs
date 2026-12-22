@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::device::Model;
+use crate::device::{Model, Progress, Step};
 use crate::{Error, Result};
 
 /// The X4, X4 Classic and X4 Pro share a 4.2" 800×480 panel (CrossInk `platformio.ini`), which
@@ -389,8 +389,16 @@ fn encode_bmp(img: &image::GrayImage, rgb: bool) -> Vec<u8> {
 /// A CrossInk font family or dictionary owns its folder, so after every new file verifies, files
 /// left from the version it replaces are removed: an old `.cpfont` beside new `.ttf` files would
 /// make a mixed family the reader refuses. Shared folders are never cleaned.
-pub fn apply(root: &Path, install: &Install) -> Result<()> {
+///
+/// It reports [`Step::Writing`] after each file, by bytes written and read back.
+pub fn apply(root: &Path, install: &Install, progress: &mut dyn FnMut(Progress)) -> Result<()> {
     check_card(root)?;
+    let size = |source: &Source| match source {
+        Source::File(path) => std::fs::metadata(path).map_or(0, |m| m.len()),
+        Source::Bytes(bytes) => bytes.len() as u64,
+    };
+    let total: u64 = install.files.iter().map(|(_, source)| size(source)).sum();
+    let mut done = 0;
     let dir = root.join(&install.dest);
     let created: Vec<PathBuf> = dir.ancestors().take_while(|d| *d != root && !d.exists()).map(Path::to_path_buf).collect();
     std::fs::create_dir_all(&dir)?;
@@ -409,6 +417,8 @@ pub fn apply(root: &Path, install: &Install) -> Result<()> {
             return Err(Error::Refused(format!("{name} did not read back the same from the card.")));
         }
         remove_apple_double(&dir.join(name))?;
+        done += data.len() as u64;
+        progress(Progress { step: Step::Writing, done, total: total.max(done) });
     }
     if install.owns_folder() {
         for old in files_in(&dir)? {
@@ -468,7 +478,7 @@ mod tests {
         touch(&card.path().join("fonts/Literata/old.cpfont"), b"old");
         let plan = plan_font(card.path(), &packs, None, Target::CrossInk).unwrap();
         assert_eq!(plan.replaces.as_deref(), Some("the installed family fonts/Literata"));
-        apply(card.path(), &plan).unwrap();
+        apply(card.path(), &plan, &mut |_| {}).unwrap();
         let left: Vec<_> = std::fs::read_dir(card.path().join("fonts/Literata")).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left, ["Literata_12.cpfont"], "the old family is replaced in place, not left beside a new copy");
         assert!(!card.path().join(".fonts").exists());
@@ -552,7 +562,7 @@ mod tests {
         let fam = src.path().join("Lexend");
         touch(&fam.join("Lexend_12.cpfont"), b"twelve");
         let plan = plan_font(card.path(), &fam, None, Target::CrossInk).unwrap();
-        apply(card.path(), &plan).unwrap();
+        apply(card.path(), &plan, &mut |_| {}).unwrap();
         let dir = card.path().join(".fonts/Lexend");
         assert_eq!(std::fs::read(dir.join("Lexend_12.cpfont")).unwrap(), b"twelve");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no .part file is left");
@@ -563,7 +573,7 @@ mod tests {
         touch(&ttf.join("Lexend-Regular.ttf"), &sfnt(&[b"cmap", b"glyf"]));
         let plan = plan_font(card.path(), &ttf, Some(Model::X4Classic), Target::CrossInk).unwrap();
         assert!(plan.replaces.is_some());
-        apply(card.path(), &plan).unwrap();
+        apply(card.path(), &plan, &mut |_| {}).unwrap();
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left, ["Lexend-Regular.ttf"]);
 
@@ -571,7 +581,7 @@ mod tests {
         touch(&card.path().join(".sleep/other.bmp"), b"bmp");
         let png = src.path().join("new.png");
         image::GrayImage::new(4, 4).save(&png).unwrap();
-        apply(card.path(), &plan_sleep_image(card.path(), &png, Target::CrossInk).unwrap()).unwrap();
+        apply(card.path(), &plan_sleep_image(card.path(), &png, Target::CrossInk).unwrap(), &mut |_| {}).unwrap();
         assert!(card.path().join(".sleep/other.bmp").is_file());
     }
 
@@ -608,7 +618,7 @@ mod tests {
         touch(&card.path().join("fonts/Other.ttf"), b"other");
         let plan = plan_font(card.path(), &fam, Some(Model::X4Classic), Target::Stock).unwrap();
         assert_eq!(plan.dest, Path::new("fonts"));
-        apply(card.path(), &plan).unwrap();
+        apply(card.path(), &plan, &mut |_| {}).unwrap();
         assert!(card.path().join("fonts/Bitter-Bold.ttf").is_file());
         assert!(card.path().join("fonts/Other.ttf").is_file(), "other fonts stay");
         assert!(plan_font(card.path(), &fam, Some(Model::X4), Target::Stock).is_err());
@@ -621,7 +631,7 @@ mod tests {
         zip_with(&good, &[("en-vi/en-vi.ifo", b"StarDict's dict ifo file\nversion=2.4.2\n"), ("en-vi/en-vi.idx", b"i"), ("en-vi/en-vi.dict.dz", b"d")]);
         let plan = plan_dictionary(card.path(), &good, Target::Stock).unwrap();
         assert_eq!((plan.dest.as_path(), plan.name.as_str()), (Path::new("dictionaries"), "en-vi.zip"));
-        apply(card.path(), &plan).unwrap();
+        apply(card.path(), &plan, &mut |_| {}).unwrap();
         assert_eq!(std::fs::read(card.path().join("dictionaries/en-vi.zip")).unwrap(), std::fs::read(&good).unwrap());
         let fake = src.path().join("fake.zip");
         zip_with(&fake, &[("fake.ifo", b"not a header at all here"), ("fake.dict", b"d")]);

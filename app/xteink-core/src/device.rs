@@ -100,6 +100,10 @@ pub enum Step {
     Writing,
     /// The loader hashes the whole flash; this takes seconds and reports no progress.
     Verifying,
+    /// A package coming from the internet.
+    Downloading,
+    /// A downloaded zip being checked against its CRC-32s and unpacked.
+    Unpacking,
 }
 
 /// One progress report: `done` of `total` bytes in `step`.

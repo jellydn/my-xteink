@@ -238,6 +238,26 @@ pub fn booted_app(flash: &[u8]) -> Option<&[u8]> {
     slot.get(..len)
 }
 
+/// The firmware and version an app image names, such as "CrossInk 2.1.0-4eefdc6-RC" or
+/// "XTEINK stock Licorice 20261218". The app header cannot tell: X4 Classic builds of CrossInk
+/// and CrossPoint carry Arduino's header ("arduino-lib-builder"). So this looks for the strings
+/// each firmware builds in: its HTTP user agent, or stock's version line.
+pub fn name_of(app: &[u8]) -> Option<String> {
+    const MARKERS: [(&[u8], &str); 4] = [
+        (b"CrossInk-ESP32-", "CrossInk "),
+        (b"CrossPoint-ESP32-", "CrossPoint "),
+        (b"XTOS ", "XTEINK stock "),
+        // The X4's older stock line, "XT V6.3.27", has no "XTOS".
+        (b"\0XT V", "XTEINK stock V"),
+    ];
+    MARKERS.iter().find_map(|(marker, shown)| {
+        let at = app.windows(marker.len()).position(|w| w == *marker)? + marker.len();
+        let version: Vec<u8> = app[at..].iter().take(41).take_while(|&&b| b != 0).copied().collect();
+        let plain = !version.is_empty() && version.len() <= 40 && version.iter().all(|b| b.is_ascii_graphic() || *b == b' ');
+        plain.then(|| format!("{shown}{}", String::from_utf8_lossy(&version)))
+    })
+}
+
 /// How an install treats a stock image whose partition table differs from the device's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableChoice {
@@ -360,7 +380,8 @@ fn check_backup_is_current(device: &mut Device, backup: &backup::Backup, layout:
         let saved = &image[offset as usize..(offset + len) as usize];
         if device.check_flash_md5(offset, saved).is_err() {
             return Err(Error::Refused(format!(
-                "The newest backup, {}, does not hold the firmware now on the reader (flash at {offset:#X} differs). Back up full flash again first.",
+                "The newest backup, {} ({}), does not hold the firmware now on the reader (flash at {offset:#X} differs). Back up full flash again first.",
+                backup.manifest.title(),
                 backup.manifest.image
             )));
         }
@@ -556,6 +577,24 @@ pub(crate) mod tests {
         let sha = Sha256::digest(&image);
         image.extend_from_slice(&sha);
         image
+    }
+
+    #[test]
+    fn firmware_name_comes_from_the_strings_each_firmware_builds_in() {
+        // Byte runs as they appear in the released images (checked on 2026-12-22): CrossInk
+        // keeps CrossPoint's paths, and stock X4 Classic images mention CrossPoint Sync.
+        let cases: [(&[u8], Option<&str>); 6] = [
+            (b"/.crosspoint/settings.json\0CrossInk 2.1.0-4eefdc6-RC\0CrossInk-ESP32-2.1.0-4eefdc6-RC\0", Some("CrossInk 2.1.0-4eefdc6-RC")),
+            (b"\0CrossPoint Sync\0CrossPoint-ESP32-2.1.0\0", Some("CrossPoint 2.1.0")),
+            (b"CrossPoint Sync\0XTVDXTOS Licorice 20261124\0\0", Some("XTEINK stock Licorice 20261124")),
+            (b"XTOS_BLE\0\0\0\0XT V6.3.27\0\0SN\0", Some("XTEINK stock V6.3.27")),
+            // A marker without a terminated, printable version names nothing.
+            (b"CrossInk-ESP32-\0", None),
+            (b"CrossInk-ESP32-2.1.0\xFF\x01", None),
+        ];
+        for (bytes, name) in cases {
+            assert_eq!(name_of(&app_image(bytes)).as_deref(), name, "{}", String::from_utf8_lossy(bytes));
+        }
     }
 
     /// The X4 Classic factory table and XTEINK's Licorice 20261124 table, as recorded in

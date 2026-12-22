@@ -405,7 +405,7 @@ mod tests {
             flash_size: 64,
             features: Vec::new(),
         };
-        let flash = Backup::write(library.path(), &info, &[7; 64], 5).unwrap();
+        let flash = Backup::write(library.path(), &info, &[7; 64], 5, None).unwrap();
         let mut backup = SetupBackup::start(library.path(), &flash).unwrap();
         write(card.path(), "fonts/a.ttf", b"font");
         backup.add_card(card.path(), &mut |_| {}).unwrap();

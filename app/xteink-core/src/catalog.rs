@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::device::{Progress, Step};
 use crate::sdcard::Kind;
 use crate::{Error, Result};
 
@@ -110,25 +111,52 @@ pub fn list(collection: Collection) -> Result<Vec<Package>> {
 ///
 /// The catalog has no hashes. A cut or damaged download fails the CRC-32 that the zip stores for
 /// every file, which [`unpack`] checks.
-pub fn download(collection: Collection, package: &Package, cache: &Path) -> Result<PathBuf> {
+pub fn download(collection: Collection, package: &Package, cache: &Path, progress: &mut dyn FnMut(Progress)) -> Result<PathBuf> {
     let url = format!("{API}/{}/{}", collection.endpoint(), url_escape(&package.filename));
-    let zip = ureq::get(&url)
-        .call()
-        .and_then(|mut r| r.body_mut().with_config().limit(package.size * 2).read_to_vec())
-        .map_err(|e| Error::Network(format!("Cannot download {}: {e}. Try again.", package.filename)))?;
+    let failed = |e: &dyn std::fmt::Display| Error::Network(format!("Cannot download {}: {e}. Try again.", package.filename));
+    let mut response = ureq::get(&url).call().map_err(|e| failed(&e))?;
+    // The catalog size can be stale, so the server's length wins for the progress bar.
+    let total = response.body().content_length().unwrap_or(package.size);
+    let body = response.body_mut().with_config().limit(package.size * 2).reader();
+    let zip = read_counting(body, total, progress).map_err(|e| failed(&e))?;
     let into = cache.join(collection.endpoint().replace('/', "-")).join(package.name());
     if into.exists() {
         std::fs::remove_dir_all(&into)?;
     }
-    unpack(&zip, &into)
+    unpack(&zip, &into, progress)
 }
 
-/// Extracts a zip into `into`. Entries that would land outside `into`, symbolic links and
-/// macOS `__MACOSX` metadata are refused or skipped.
-pub fn unpack(zip: &[u8], into: &Path) -> Result<PathBuf> {
+/// Reads `body` to the end, reporting [`Step::Downloading`] at the start, every 256 KiB and
+/// at the end. A read returns a few KiB at a time, and each report redraws the window.
+fn read_counting(mut body: impl Read, total: u64, progress: &mut dyn FnMut(Progress)) -> std::io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut chunk = [0; 64 << 10];
+    let mut reported = None;
+    loop {
+        let n = body.read(&mut chunk)?;
+        data.extend_from_slice(&chunk[..n]);
+        let done = data.len() as u64;
+        if n == 0 || reported.is_none_or(|at| done - at >= 256 << 10) {
+            progress(Progress { step: Step::Downloading, done, total: total.max(done) });
+            reported = Some(done);
+        }
+        if n == 0 {
+            return Ok(data);
+        }
+    }
+}
+
+/// Extracts a zip into `into`, reporting [`Step::Unpacking`] by unpacked bytes. Entries that
+/// would land outside `into`, symbolic links and macOS `__MACOSX` metadata are refused or skipped.
+pub fn unpack(zip: &[u8], into: &Path, progress: &mut dyn FnMut(Progress)) -> Result<PathBuf> {
     let bad = |e: zip::result::ZipError| Error::Refused(format!("The download is not a valid zip: {e}"));
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(bad)?;
     std::fs::create_dir_all(into)?;
+    // The sizes in the zip's directory of the entries that are kept, for the progress bar only;
+    // the limit below counts the bytes each entry really unpacks to.
+    let total = (0..archive.len())
+        .filter_map(|i| archive.by_index_raw(i).ok().filter(|e| e.enclosed_name().is_some_and(|rel| !rel.starts_with("__MACOSX"))).map(|e| e.size()))
+        .sum::<u64>();
     let mut unpacked = 0u64;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(bad)?;
@@ -155,6 +183,7 @@ pub fn unpack(zip: &[u8], into: &Path) -> Result<PathBuf> {
         // Reading to the end makes the zip crate compare the entry's CRC-32.
         entry.read_to_end(&mut data).map_err(|e| Error::Refused(format!("{} is damaged in the download ({e}). Try again.", rel.display())))?;
         std::fs::write(&path, data)?;
+        progress(Progress { step: Step::Unpacking, done: unpacked, total: total.max(unpacked) });
     }
     let top: Vec<PathBuf> = std::fs::read_dir(into)?.flatten().map(|e| e.path()).collect();
     Ok(match top.as_slice() {
@@ -211,13 +240,15 @@ mod tests {
     fn unpack_returns_the_single_top_folder_and_skips_mac_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let zip = zip_of(&[("Lexend Deca/Lexend Deca_12.cpfont", b"pack"), ("__MACOSX/Lexend Deca/._x", b"meta")]);
-        let top = unpack(&zip, dir.path()).unwrap();
+        let mut last = None;
+        let top = unpack(&zip, dir.path(), &mut |p| last = Some((p.done, p.total))).unwrap();
+        assert_eq!(last, Some((4, 4)), "the skipped metadata is not in the total");
         assert_eq!(top, dir.path().join("Lexend Deca"));
         assert_eq!(std::fs::read(top.join("Lexend Deca_12.cpfont")).unwrap(), b"pack");
         assert!(!dir.path().join("__MACOSX").exists());
 
         let flat = tempfile::tempdir().unwrap();
-        assert_eq!(unpack(&zip_of(&[("a.idx", b"i"), ("a.dict", b"d")]), flat.path()).unwrap(), flat.path());
+        assert_eq!(unpack(&zip_of(&[("a.idx", b"i"), ("a.dict", b"d")]), flat.path(), &mut |_| {}).unwrap(), flat.path());
     }
 
     #[test]
@@ -227,14 +258,14 @@ mod tests {
         let at = zip.windows(10).position(|w| w == b"glyph data").unwrap();
         zip[at] ^= 0xFF;
         let dir = tempfile::tempdir().unwrap();
-        assert!(matches!(unpack(&zip, dir.path()), Err(Error::Refused(why)) if why.contains("damaged")));
+        assert!(matches!(unpack(&zip, dir.path(), &mut |_| {}), Err(Error::Refused(why)) if why.contains("damaged")));
     }
 
     #[test]
     fn unpack_refuses_entries_outside_the_folder() {
         let dir = tempfile::tempdir().unwrap();
         let inner = dir.path().join("in");
-        assert!(matches!(unpack(&zip_of(&[("../evil.txt", b"x")]), &inner), Err(Error::Refused(_))));
+        assert!(matches!(unpack(&zip_of(&[("../evil.txt", b"x")]), &inner, &mut |_| {}), Err(Error::Refused(_))));
         assert!(!dir.path().join("evil.txt").exists());
     }
 }

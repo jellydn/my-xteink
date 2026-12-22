@@ -82,9 +82,9 @@ impl State {
     /// added later, because the reader needs another mode for each.
     fn back_up_setup(&mut self) {
         self.spawn("Backing up full flash for the setup backup", |port, library, send| {
-            let result = backup::backup_device(&port, &library, &mut |p| send(Event::Progress(p)))
+            let result = backup::backup_device(&port, &library, None, &mut |p| send(Event::Progress(p)))
                 .and_then(|flash| Ok((SetupBackup::start(&library, &flash)?, flash)));
-            Event::SetupStarted(result.map(|(setup, flash)| (setup, flash.manifest.image)).map_err(|e| e.to_string()))
+            Event::SetupStarted(result.map(|(setup, flash)| (setup, flash.manifest.title())).map_err(|e| e.to_string()))
         });
     }
 
@@ -141,7 +141,7 @@ impl State {
         .filter("Backup manifest", &["json"]);
         tx.open_file(options, |s: &mut State, answer, _| match answer {
             Ok(Some(path)) => s.spawn_job("Checking the backup", "", move |_| {
-                let checked = backup::Backup::open(&path).and_then(|b| b.load_verified_image().map(|_| b.manifest.image));
+                let checked = backup::Backup::open(&path).and_then(|b| b.load_verified_image().map(|_| b.manifest.title()));
                 Event::BackupChosen(checked.map_err(|e| e.to_string()))
             }),
             Ok(None) => {}

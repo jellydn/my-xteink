@@ -210,9 +210,35 @@ device name, and the names (SSIDs) of the saved Wi-Fi networks, but no passwords
      readers can be compared; the owner's X4 Classic reports `WiFi, BLE, Embedded Flash`.
    - Any other chip shows a red warning.
 4. Click **Back up full flash**. The app reads the whole flash (bootloader, partition table,
-   both app slots, settings), checks it, and saves it in the backup folder (see below).
-5. To restore, click **Restore from backup…** and choose a `.json` manifest. A sheet shows what
+   both app slots, settings), checks it, and saves it in the backup folder (see below). Type a
+   **Label** first if you want a note on the backup, such as "before the RC-3 test". The label is
+   optional.
+5. To restore, click **Restore from backup…**. A list shows the reader's backups, newest first,
+   or every backup before **Read chip info**. Each row names the firmware, the date and the label.
+   Choose one, or click **Choose file…** for a `.json` manifest kept elsewhere. A sheet shows what
    will be erased and written. Nothing is written until you click **Erase and restore**.
+
+### Backup names
+
+The app names a backup by the firmware in it, its local date and time, and your label, such as
+**CrossInk 2.1.0-4eefdc6-RC · 21 Dec 2026, 16:05 · before RC-3**. The backup list, the restore
+sheet, the stock restore offer and the "Flashing allowed" line use this name.
+
+The firmware comes from the app that the backup boots. The app header does not name it, because
+X4 Classic builds of CrossInk and CrossPoint carry Arduino's header (`arduino-lib-builder`). The
+app looks for the text each firmware builds in, checked in the released images on 2026-12-22:
+
+| Firmware | Text in the image | Shown as |
+| --- | --- | --- |
+| CrossInk | `CrossInk-ESP32-2.1.0-4eefdc6-RC` | CrossInk 2.1.0-4eefdc6-RC |
+| CrossPoint | `CrossPoint-ESP32-2.1.0` | CrossPoint 2.1.0 |
+| XTEINK stock (X4 Classic) | `XTOS Licorice 20261124` | XTEINK stock Licorice 20261124 |
+| XTEINK stock (X4) | `XT V6.3.27` | XTEINK stock V6.3.27 |
+
+The version is what the image says, so the CrossInk RC-2 release shows as `2.1.0-4eefdc6-RC`.
+A backup without one of these texts shows **Unknown firmware**. Backups made by 0.2.1 and older
+still work: the app reads their firmware from the image when it lists them, and it does not
+change their files.
 
 If the port does not appear, try another cable or USB port. Some units from third-party stores
 are USB-locked; see [setup-playbook.md](setup-playbook.md) and use the unlocker only as upstream
@@ -402,6 +428,9 @@ what it will copy and waits for **Copy to card**.
      fonts (`.cpfont` packs, every model), dictionary fonts (`.cpfont` packs with IPA symbols)
      and prepared dictionaries. A dictionary font has the same family name as the reader font
      it extends, so installing one replaces the other; the IPA version also works for reading. The app downloads the zip to a temporary folder and unpacks it.
+     The status line names the package and shows each step with MiB and percent:
+     **Downloading**, then **Checking and unpacking**, then, after the confirmation,
+     **Copying … to the SD card**.
      Each file must match the CRC-32 that the zip stores for it, so a cut or damaged download
      is refused. Then it plans the copy like **Add font…** or **Add
      dictionary…**, and the same confirmation sheet opens. Nothing goes to the card before
@@ -521,25 +550,31 @@ Backups go to one folder so the flashing guard can find them:
 
 Set `XTEINK_BACKUP_DIR` to use another folder.
 
-Each backup is two files, named after the device MAC and the Unix time:
+Each backup is two files, named after the device MAC, the local date and time, and the
+firmware:
 
-- `x4-<mac>-<time>.bin`: the raw image of the whole flash, from address 0.
-- `x4-<mac>-<time>.json`: the manifest.
+- `x4-<mac>-<yyyymmdd-hhmmss>-<firmware>.bin`: the raw image of the whole flash, from address 0.
+- `x4-<mac>-<yyyymmdd-hhmmss>-<firmware>.json`: the manifest.
 
 ```json
 {
   "format": 1,
-  "tool": "xteink-desktop 0.1.0",
-  "created_unix": 1766200000,
+  "tool": "xteink-desktop 0.2.2",
+  "created_unix": 1766311502,
   "chip": "esp32s3",
   "chip_revision": "v0.2",
   "mac": "AA:BB:CC:DD:EE:FF",
   "flash_size": 16777216,
-  "image": "x4-aabbccddeeff-1766200000.bin",
+  "image": "x4-aabbccddeeff-20261221-160502-crossink-2.1.0-4eefdc6-rc.bin",
   "sha256": "…",
-  "md5": "…"
+  "md5": "…",
+  "firmware": "CrossInk 2.1.0-4eefdc6-RC",
+  "label": "before RC-3"
 }
 ```
+
+`firmware` and `label` are left out when they are unknown or empty. Backups from 0.2.1 and older
+are named `x4-<mac>-<unix time>` and have neither field; they still open and restore.
 
 The values above are examples. **Do not publish backups or manifests.** They contain the
 device MAC, your Wi-Fi credentials and other settings, and may hold book data.
@@ -579,9 +614,9 @@ cargo run -p xteink-desktop -- --scene detected --snap target/detected.png
 cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 ```
 
-Scenes: `detected`, `firmware-beta`, `firmware-no-model`, `confirm-no-backup`, `firmware-no-backup`, `setup-crossink`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `confirm-restore`, `wrong-device`, `no-backup`,
+Scenes: `detected`, `firmware-beta`, `firmware-no-model`, `confirm-no-backup`, `firmware-no-backup`, `setup-crossink`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `backup-list`, `confirm-restore`, `wrong-device`, `no-backup`,
 `confirm-install`, `confirm-stock`, `stock-mismatch`, `confirm-full-flash`, `confirm-repartition`,
-`pick-model`, `wrong-model`, `sd-card`, `sd-card-stock`, `confirm-stock-dictionary`, `inky-catalog`, `confirm-dictionary`, `wifi`,
+`pick-model`, `wrong-model`, `sd-card`, `sd-card-stock`, `confirm-stock-dictionary`, `inky-catalog`, `inky-downloading`, `sd-copying`, `confirm-dictionary`, `wifi`,
 `confirm-settings-restore`, `confirm-wifi`, `update-available`, `update-installed`.
 
 To test the port list as a device is plugged in and unplugged, keep the window visible on an
