@@ -135,15 +135,20 @@ impl Device {
         );
         // The stub loader is needed for fast reads and whole-flash MD5. `verify` makes espflash
         // check each written region; `skip` off so a restore always writes every byte.
-        let mut flasher = Flasher::connect(connection, true, true, false, None, Some(TRANSFER_BAUD))?;
+        let mut flasher =
+            Flasher::connect(connection, true, true, false, None, Some(TRANSFER_BAUD))?;
         let raw = flasher.device_info()?;
         let mac = raw.mac_address.ok_or_else(|| {
-            Error::Refused("The chip is in secure download mode, so its MAC and flash cannot be read.".into())
+            Error::Refused(
+                "The chip is in secure download mode, so its MAC and flash cannot be read.".into(),
+            )
         })?;
         let info = DeviceInfo {
             port: port.name.clone(),
             chip: raw.chip.to_string(),
-            revision: raw.revision.map(|(major, minor)| format!("v{major}.{minor}")),
+            revision: raw
+                .revision
+                .map(|(major, minor)| format!("v{major}.{minor}")),
             mac,
             flash_size: raw.flash_size.size(),
             features: raw.features,
@@ -155,7 +160,11 @@ impl Device {
     pub fn read_flash(&mut self, progress: &mut dyn FnMut(Progress)) -> Result<Vec<u8>> {
         let total = self.info.flash_size;
         let image = self.read_chunks(0, total, progress)?;
-        progress(Progress { step: Step::Verifying, done: 0, total: total.into() });
+        progress(Progress {
+            step: Step::Verifying,
+            done: 0,
+            total: total.into(),
+        });
         self.check_flash_md5(0, &image)?;
         Ok(image)
     }
@@ -167,17 +176,28 @@ impl Device {
         Ok(data)
     }
 
-    fn read_chunks(&mut self, start: u32, total: u32, progress: &mut dyn FnMut(Progress)) -> Result<Vec<u8>> {
+    fn read_chunks(
+        &mut self,
+        start: u32,
+        total: u32,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<Vec<u8>> {
         let mut data = Vec::with_capacity(total as usize);
         // `espflash` reads into a file, so each chunk passes through one temporary file.
-        let chunk_path = std::env::temp_dir().join(format!("xteink-read-{}.part", std::process::id()));
+        let chunk_path =
+            std::env::temp_dir().join(format!("xteink-read-{}.part", std::process::id()));
         let result = (|| {
             while (data.len() as u32) < total {
                 let done = data.len() as u32;
                 let len = READ_CHUNK.min(total - done);
-                self.flasher.read_flash(start + done, len, 0x1000, 64, chunk_path.clone())?;
+                self.flasher
+                    .read_flash(start + done, len, 0x1000, 64, chunk_path.clone())?;
                 std::fs::File::open(&chunk_path)?.read_to_end(&mut data)?;
-                progress(Progress { step: Step::Reading, done: data.len() as u64, total: total.into() });
+                progress(Progress {
+                    step: Step::Reading,
+                    done: data.len() as u64,
+                    total: total.into(),
+                });
             }
             Ok::<_, Error>(())
         })();
@@ -200,7 +220,11 @@ impl Device {
     /// Erases and writes each `(offset, data)` in order, and checks every region against a
     /// device-side MD5. The chip stays in the loader afterwards, so the caller can read back what
     /// it wrote before [`Device::finish`] resets it.
-    pub fn write_regions(&mut self, regions: &[(u32, &[u8])], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    pub fn write_regions(
+        &mut self,
+        regions: &[(u32, &[u8])],
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<()> {
         // The loader erases a whole segment before it takes any data, and espflash reports
         // nothing meanwhile: one 16 MiB segment showed no progress for about 60 s. Segments of
         // 1 MiB keep the erase short, so progress moves every few seconds.
@@ -212,12 +236,23 @@ impl Device {
                     let mut piece = piece.to_vec();
                     // The loader writes whole words.
                     piece.resize(piece.len().next_multiple_of(4), 0xFF);
-                    Segment { addr: addr + (i * SEGMENT) as u32, data: piece.into() }
+                    Segment {
+                        addr: addr + (i * SEGMENT) as u32,
+                        data: piece.into(),
+                    }
                 })
             })
             .collect();
         let lens: Vec<u64> = segments.iter().map(|s| s.data.len() as u64).collect();
-        let mut reporter = WriteProgress { progress, total: lens.iter().sum(), lens, next: 0, base: 0, current: 0, blocks: 1 };
+        let mut reporter = WriteProgress {
+            progress,
+            total: lens.iter().sum(),
+            lens,
+            next: 0,
+            base: 0,
+            current: 0,
+            blocks: 1,
+        };
         // Not `Flasher::write_bins_to_flash`: it always resets the chip when done, which ends the
         // session. The readers' flash sits on the default SPI pins, the first set espflash tries.
         let chip = self.flasher.chip();
@@ -277,7 +312,11 @@ struct WriteProgress<'a> {
 
 impl WriteProgress<'_> {
     fn report(&mut self, step: Step, done: u64) {
-        (self.progress)(Progress { step, done, total: self.total });
+        (self.progress)(Progress {
+            step,
+            done,
+            total: self.total,
+        });
     }
 }
 
@@ -309,17 +348,30 @@ mod tests {
     use super::*;
 
     fn chip(name: &str) -> DeviceInfo {
-        DeviceInfo { port: String::new(), chip: name.into(), revision: None, mac: String::new(), flash_size: 0, features: Vec::new() }
+        DeviceInfo {
+            port: String::new(),
+            chip: name.into(),
+            revision: None,
+            mac: String::new(),
+            flash_size: 0,
+            features: Vec::new(),
+        }
     }
 
     #[test]
     fn reading_the_chip_keeps_a_model_it_allows() {
         // The v0.2.0 bug: each Read chip info on an S3 dropped the X4 Classic the user chose.
-        assert_eq!(chip("esp32s3").settle_model(Some(Model::X4Classic)), Some(Model::X4Classic));
+        assert_eq!(
+            chip("esp32s3").settle_model(Some(Model::X4Classic)),
+            Some(Model::X4Classic)
+        );
         assert_eq!(chip("esp32s3").settle_model(None), None);
         // The chip wins where it can decide: an X4 choice is wrong on an S3, and a C3 is an X4.
         assert_eq!(chip("esp32s3").settle_model(Some(Model::X4)), None);
-        assert_eq!(chip("esp32c3").settle_model(Some(Model::X4Pro)), Some(Model::X4));
+        assert_eq!(
+            chip("esp32c3").settle_model(Some(Model::X4Pro)),
+            Some(Model::X4)
+        );
         assert_eq!(chip("esp32").settle_model(Some(Model::X4Classic)), None);
     }
 }

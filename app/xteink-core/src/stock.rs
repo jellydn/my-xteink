@@ -78,11 +78,23 @@ pub fn parse_latest(model: Model, body: &[u8]) -> Result<Release> {
             model.name()
         )));
     }
-    let item = reply.data.items.into_iter().next().ok_or_else(|| Error::Network(format!("XTEINK lists no stock firmware for the {}.", model.name())))?;
+    let item = reply.data.items.into_iter().next().ok_or_else(|| {
+        Error::Network(format!(
+            "XTEINK lists no stock firmware for the {}.",
+            model.name()
+        ))
+    })?;
     if !item.download_url.starts_with("https://") {
-        return Err(Error::Refused(format!("XTEINK's download link is not HTTPS: {}", item.download_url)));
+        return Err(Error::Refused(format!(
+            "XTEINK's download link is not HTTPS: {}",
+            item.download_url
+        )));
     }
-    Ok(Release { model, version: item.version, url: item.download_url })
+    Ok(Release {
+        model,
+        version: item.version,
+        url: item.download_url,
+    })
 }
 
 pub fn latest(model: Model) -> Result<Release> {
@@ -98,31 +110,59 @@ pub fn download(release: &Release) -> Result<Firmware> {
     // XTEINK's links contain spaces, which are not valid in a URL.
     let full = ureq::get(&release.url.replace(' ', "%20"))
         .call()
-        .and_then(|mut r| r.body_mut().with_config().limit(MAX_FULL_IMAGE).read_to_vec())
+        .and_then(|mut r| {
+            r.body_mut()
+                .with_config()
+                .limit(MAX_FULL_IMAGE)
+                .read_to_vec()
+        })
         .map_err(|e| Error::Network(format!("Cannot download stock firmware: {e}. Try again.")))?;
-    let name = release.url.rsplit('/').next().unwrap_or("stock firmware").to_string();
+    let name = release
+        .url
+        .rsplit('/')
+        .next()
+        .unwrap_or("stock firmware")
+        .to_string();
     from_full_image(&name, release.model, &full)
 }
 
 /// Takes the app out of a merged full-flash image: the image in `ota_0`, checked like any other
 /// firmware file, marked with `model` and the image's partition table.
 pub fn from_full_image(name: &str, model: Model, full: &[u8]) -> Result<Firmware> {
-    let refuse = |why: String| Error::Refused(format!("{name} is not a usable stock image: {why}."));
+    let refuse =
+        |why: String| Error::Refused(format!("{name} is not a usable stock image: {why}."));
     if full.len() < TABLE.end {
-        return Err(refuse("it is too short for a bootloader and partition table".into()));
+        return Err(refuse(
+            "it is too short for a bootloader and partition table".into(),
+        ));
     }
-    let boot_chip = ImageShape::read(full).map_err(|why| refuse(format!("its bootloader is not valid ({why})")))?.chip;
+    let boot_chip = ImageShape::read(full)
+        .map_err(|why| refuse(format!("its bootloader is not valid ({why})")))?
+        .chip;
     if boot_chip != chip(model) {
-        return Err(refuse(format!("it is for an {boot_chip}, but the {} uses an {}", model.name(), chip(model))));
+        return Err(refuse(format!(
+            "it is for an {boot_chip}, but the {} uses an {}",
+            model.name(),
+            chip(model)
+        )));
     }
     let table = &full[TABLE];
     let app0 = PartitionTable::try_from_bytes(table)
         .ok()
-        .and_then(|t| t.find_by_subtype(Type::App, SubType::App(AppType::Ota_0)).map(|p| p.offset() as usize))
+        .and_then(|t| {
+            t.find_by_subtype(Type::App, SubType::App(AppType::Ota_0))
+                .map(|p| p.offset() as usize)
+        })
         .ok_or_else(|| refuse("its partition table has no ota_0 slot".into()))?;
-    let rest = full.get(app0..).ok_or_else(|| refuse("it ends before its app slot".into()))?;
-    let len = ImageShape::read(rest).map_err(|why| refuse(format!("its app {why}")))?.len;
-    let app = rest.get(..len).ok_or_else(|| refuse("its app is cut off".into()))?;
+    let rest = full
+        .get(app0..)
+        .ok_or_else(|| refuse("it ends before its app slot".into()))?;
+    let len = ImageShape::read(rest)
+        .map_err(|why| refuse(format!("its app {why}")))?
+        .len;
+    let app = rest
+        .get(..len)
+        .ok_or_else(|| refuse("its app is cut off".into()))?;
     let mut firmware = Firmware::from_bytes(name.to_string(), app.to_vec())?;
     if firmware.chip != chip(model) {
         return Err(refuse(format!("its app is for an {}", firmware.chip)));
@@ -136,14 +176,32 @@ pub fn from_full_image(name: &str, model: Model, full: &[u8]) -> Result<Firmware
 /// This is what XTEINK's web flasher writes. It replaces the bootloader, the partition table, the
 /// settings and both app slots, so the reader starts as from the factory and can update itself.
 pub fn full_flash_image(firmware: &Firmware, flash_size: u32) -> Result<Vec<u8>> {
-    let refuse = |why: &str| Err(Error::Refused(format!("{} cannot be flashed whole: {why}.", firmware.name)));
-    let Some(full) = &firmware.full_image else { return refuse("it is not an XTEINK full image") };
+    let refuse = |why: &str| {
+        Err(Error::Refused(format!(
+            "{} cannot be flashed whole: {why}.",
+            firmware.name
+        )))
+    };
+    let Some(full) = &firmware.full_image else {
+        return refuse("it is not an XTEINK full image");
+    };
     if full.len() as u64 > u64::from(flash_size) {
-        return refuse(&format!("it is {} bytes, more than the reader's {flash_size} bytes of flash", full.len()));
+        return refuse(&format!(
+            "it is {} bytes, more than the reader's {flash_size} bytes of flash",
+            full.len()
+        ));
     }
-    let table = firmware.partition_table().and_then(|t| PartitionTable::try_from_bytes(t).ok());
-    let Some(table) = table else { return refuse("its partition table cannot be read") };
-    if table.partitions().iter().any(|p| u64::from(p.offset()) + u64::from(p.size()) > u64::from(flash_size)) {
+    let table = firmware
+        .partition_table()
+        .and_then(|t| PartitionTable::try_from_bytes(t).ok());
+    let Some(table) = table else {
+        return refuse("its partition table cannot be read");
+    };
+    if table
+        .partitions()
+        .iter()
+        .any(|p| u64::from(p.offset()) + u64::from(p.size()) > u64::from(flash_size))
+    {
         return refuse("its partition table reaches past the end of the reader's flash");
     }
     let mut image = full.clone();
@@ -187,12 +245,24 @@ pub struct Mismatch {
 /// Reads the reader's partition table, without writing, and compares it with the stock image's,
 /// so the user sees a mismatch before any confirmation.
 pub fn preflight(port: &Port, library: &Path, firmware: &Firmware) -> Result<Option<Mismatch>> {
-    let Some(stock) = firmware.partition_table() else { return Ok(None) };
+    let Some(stock) = firmware.partition_table() else {
+        return Ok(None);
+    };
     let (table, info) = Device::session(port, |device| {
-        Ok((device.read_region(firmware::PARTITION_TABLE_OFFSET, firmware::PARTITION_TABLE_LEN)?, device.info.clone()))
+        Ok((
+            device.read_region(
+                firmware::PARTITION_TABLE_OFFSET,
+                firmware::PARTITION_TABLE_LEN,
+            )?,
+            device.info.clone(),
+        ))
     })?;
-    Ok(firmware::compare_tables(stock, &table, info.flash_size)?
-        .map(|change| Mismatch { change, stock_backup: backup::stock_backup(library, &info.mac) }))
+    Ok(
+        firmware::compare_tables(stock, &table, info.flash_size)?.map(|change| Mismatch {
+            change,
+            stock_backup: backup::stock_backup(library, &info.mac),
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -227,7 +297,11 @@ mod tests {
     #[test]
     fn app_comes_out_of_the_full_image_marked_with_the_requested_model() {
         let firmware = from_full_image("full.bin", Model::X4Classic, &full_image(0x09)).unwrap();
-        assert_eq!(firmware.image, tiny_image(), "only the app, without the erased flash after it");
+        assert_eq!(
+            firmware.image,
+            tiny_image(),
+            "only the app, without the erased flash after it"
+        );
         assert_eq!(firmware.model, Some(Model::X4Classic));
         assert!(check_table(&firmware, firmware.partition_table().unwrap()).is_ok());
 
@@ -250,7 +324,9 @@ mod tests {
         .unwrap()
         .to_bin()
         .unwrap();
-        assert!(matches!(check_table(&firmware, &other), Err(Error::Refused(why)) if why.contains("partition table")));
+        assert!(
+            matches!(check_table(&firmware, &other), Err(Error::Refused(why)) if why.contains("partition table"))
+        );
         assert!(check_table(&firmware, &stock_s3_table()).is_ok());
     }
 
@@ -260,12 +336,22 @@ mod tests {
         let firmware = from_full_image("full.bin", Model::X4Classic, &full).unwrap();
         let image = full_flash_image(&firmware, 16 << 20).unwrap();
         assert_eq!(image.len(), 16 << 20);
-        assert_eq!(&image[..full.len()], &full[..], "bootloader, table and app go where XTEINK put them");
-        assert!(image[full.len()..].iter().all(|&b| b == 0xFF), "old settings and apps are erased");
+        assert_eq!(
+            &image[..full.len()],
+            &full[..],
+            "bootloader, table and app go where XTEINK put them"
+        );
+        assert!(
+            image[full.len()..].iter().all(|&b| b == 0xFF),
+            "old settings and apps are erased"
+        );
 
         // The stock table reaches 16 MiB, so a 4 MiB flash is refused, and so is a plain app.
         assert!(full_flash_image(&firmware, 4 << 20).is_err());
-        let plain = Firmware { full_image: None, ..firmware };
+        let plain = Firmware {
+            full_image: None,
+            ..firmware
+        };
         assert!(full_flash_image(&plain, 16 << 20).is_err());
     }
 

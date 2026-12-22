@@ -47,7 +47,9 @@ impl Target {
 /// card moved between firmwares can; the user chooses then.
 pub fn detect_target(root: &Path) -> Option<Target> {
     let crossink = root.join(".crosspoint").is_dir();
-    let stock = ["XTData", "XTCache"].iter().any(|dir| root.join(dir).is_dir());
+    let stock = ["XTData", "XTCache"]
+        .iter()
+        .any(|dir| root.join(dir).is_dir());
     match (crossink, stock) {
         (true, false) => Some(Target::CrossInk),
         (false, true) => Some(Target::Stock),
@@ -105,17 +107,26 @@ impl Install {
 /// Refuses a folder that cannot be the reader's card, so a mis-click cannot fill the system disk.
 pub fn check_card(root: &Path) -> Result<()> {
     if !root.is_dir() {
-        return Err(Error::Refused(format!("{} is not a folder.", root.display())));
+        return Err(Error::Refused(format!(
+            "{} is not a folder.",
+            root.display()
+        )));
     }
     if root.parent().is_none() {
-        return Err(Error::Refused("Choose the reader's drive, not the root of the system disk.".into()));
+        return Err(Error::Refused(
+            "Choose the reader's drive, not the root of the system disk.".into(),
+        ));
     }
     Ok(())
 }
 
 /// The reader reads `preferred` when it exists and `fallback` only when it does not.
 fn folder_on_card(root: &Path, preferred: &'static str, fallback: &'static str) -> &'static str {
-    if !root.join(preferred).is_dir() && root.join(fallback).is_dir() { fallback } else { preferred }
+    if !root.join(preferred).is_dir() && root.join(fallback).is_dir() {
+        fallback
+    } else {
+        preferred
+    }
 }
 
 fn folder_name(path: &Path) -> Result<String> {
@@ -128,7 +139,9 @@ fn folder_name(path: &Path) -> Result<String> {
 /// removed. FAT has no extended attributes, so macOS stores it in a `._<name>` AppleDouble file
 /// beside the item. Delete that file so the card gets only what the user confirmed.
 pub(crate) fn remove_apple_double(path: &Path) -> Result<()> {
-    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return Ok(()) };
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(());
+    };
     let mut sidecar = std::ffi::OsString::from("._");
     sidecar.push(name);
     match std::fs::remove_file(parent.join(sidecar)) {
@@ -141,7 +154,12 @@ fn files_in(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_file() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
+        .filter(|p| {
+            p.is_file()
+                && !p
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        })
         .collect();
     files.sort();
     Ok(files)
@@ -150,19 +168,30 @@ fn files_in(dir: &Path) -> Result<Vec<PathBuf>> {
 /// A TrueType/OpenType file with an `fvar` table holds many weights in one file, which CrossInk
 /// does not load. Google Fonts ships many families, Bitter among them, only this way.
 fn is_variable_font(path: &Path) -> bool {
-    let Ok(font) = std::fs::read(path) else { return false };
-    let tables = font.get(4..6).map_or(0, |n| u16::from_be_bytes([n[0], n[1]]) as usize);
+    let Ok(font) = std::fs::read(path) else {
+        return false;
+    };
+    let tables = font
+        .get(4..6)
+        .map_or(0, |n| u16::from_be_bytes([n[0], n[1]]) as usize);
     (0..tables).any(|i| font.get(12 + 16 * i..16 + 16 * i) == Some(b"fvar"))
 }
 
 fn ext(path: &Path) -> String {
-    path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+    path.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
 }
 
 /// A font family folder: `.cpfont` packs on every model, or static `.ttf`/`.otf` files on the
 /// ESP32-S3 models. The reader refuses a family that mixes the two.
 /// `model` is `None` until the user has read the chip and picked a model.
-pub fn plan_font(root: &Path, family: &Path, model: Option<Model>, target: Target) -> Result<Install> {
+pub fn plan_font(
+    root: &Path,
+    family: &Path,
+    model: Option<Model>,
+    target: Target,
+) -> Result<Install> {
     if target == Target::Stock {
         return plan_stock_font(root, family, model);
     }
@@ -173,10 +202,14 @@ pub fn plan_font(root: &Path, family: &Path, model: Option<Model>, target: Targe
         .collect();
     let packs = fonts.iter().filter(|p| ext(p) == "cpfont").count();
     if fonts.is_empty() {
-        return Err(Error::Refused(format!("{name} has no .cpfont, .ttf or .otf files. Choose one font family folder.")));
+        return Err(Error::Refused(format!(
+            "{name} has no .cpfont, .ttf or .otf files. Choose one font family folder."
+        )));
     }
     if packs != 0 && packs != fonts.len() {
-        return Err(Error::Refused(format!("{name} mixes .cpfont with .ttf/.otf files; the reader needs one kind per family.")));
+        return Err(Error::Refused(format!(
+            "{name} mixes .cpfont with .ttf/.otf files; the reader needs one kind per family."
+        )));
     }
     match model {
         _ if packs > 0 => {}
@@ -188,7 +221,10 @@ pub fn plan_font(root: &Path, family: &Path, model: Option<Model>, target: Targe
             return Err(Error::Refused("Only the X4 Classic and X4 Pro load .ttf/.otf. Choose the reader's model in the SD card section first.".into()));
         }
     }
-    if let Some(variable) = fonts.iter().find(|p| ext(p) != "cpfont" && is_variable_font(p)) {
+    if let Some(variable) = fonts
+        .iter()
+        .find(|p| ext(p) != "cpfont" && is_variable_font(p))
+    {
         return Err(Error::Refused(format!(
             "{} is a variable font; the reader needs static .ttf/.otf files, one per style.",
             folder_name(variable)?
@@ -200,11 +236,16 @@ pub fn plan_font(root: &Path, family: &Path, model: Option<Model>, target: Targe
         .into_iter()
         .map(|dir| Path::new(dir).join(&name))
         .find(|rel| root.join(rel).is_dir());
-    let replaces = installed.as_ref().map(|rel| format!("the installed family {}", rel.display()));
+    let replaces = installed
+        .as_ref()
+        .map(|rel| format!("the installed family {}", rel.display()));
     Ok(Install {
         kind: Kind::Font,
         dest: installed.unwrap_or_else(|| Path::new(".fonts").join(&name)),
-        files: fonts.into_iter().map(|p| (folder_name(&p).unwrap(), Source::File(p))).collect(),
+        files: fonts
+            .into_iter()
+            .map(|p| (folder_name(&p).unwrap(), Source::File(p)))
+            .collect(),
         name,
         replaces,
         target: Target::CrossInk,
@@ -217,7 +258,11 @@ pub fn plan_font(root: &Path, family: &Path, model: Option<Model>, target: Targe
 fn plan_stock_font(root: &Path, family: &Path, model: Option<Model>) -> Result<Install> {
     let name = folder_name(family)?;
     let all = files_in(family)?;
-    let fonts: Vec<PathBuf> = all.iter().filter(|p| matches!(ext(p).as_str(), "ttf" | "otf" | "ttc")).cloned().collect();
+    let fonts: Vec<PathBuf> = all
+        .iter()
+        .filter(|p| matches!(ext(p).as_str(), "ttf" | "otf" | "ttc"))
+        .cloned()
+        .collect();
     if fonts.is_empty() {
         let why = if all.iter().any(|p| ext(p) == "cpfont") {
             "has only .cpfont packs, which are for CrossInk. Stock firmware reads .ttf and .otf files"
@@ -231,13 +276,32 @@ fn plan_stock_font(root: &Path, family: &Path, model: Option<Model>) -> Result<I
         Some(Model::X4) => {
             return Err(Error::Refused("The X4's stock firmware reads only XTEINK's .bin fonts, which this app cannot make.".into()));
         }
-        None => return Err(Error::Refused("Choose the reader's model in the SD card section first.".into())),
+        None => {
+            return Err(Error::Refused(
+                "Choose the reader's model in the SD card section first.".into(),
+            ));
+        }
     }
     let dest = PathBuf::from("fonts");
-    let files: Vec<(String, Source)> = fonts.into_iter().map(|p| (folder_name(&p).unwrap(), Source::File(p))).collect();
-    let same: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).filter(|n| root.join(&dest).join(n).is_file()).collect();
-    let replaces = (!same.is_empty()).then(|| format!("the font files {} in fonts", same.join(", ")));
-    Ok(Install { kind: Kind::Font, name, dest, files, replaces, target: Target::Stock })
+    let files: Vec<(String, Source)> = fonts
+        .into_iter()
+        .map(|p| (folder_name(&p).unwrap(), Source::File(p)))
+        .collect();
+    let same: Vec<&str> = files
+        .iter()
+        .map(|(n, _)| n.as_str())
+        .filter(|n| root.join(&dest).join(n).is_file())
+        .collect();
+    let replaces =
+        (!same.is_empty()).then(|| format!("the font files {} in fonts", same.join(", ")));
+    Ok(Install {
+        kind: Kind::Font,
+        name,
+        dest,
+        files,
+        replaces,
+        target: Target::Stock,
+    })
 }
 
 /// For CrossInk, a StarDict folder: one uncompressed `.idx` and a `.dict` or `.dict.dz` with
@@ -248,7 +312,11 @@ pub fn plan_dictionary(root: &Path, source: &Path, target: Target) -> Result<Ins
     }
     let mut folder = source.to_path_buf();
     // A zip often extracts to Name/Name/files; the reader does not look inside nested folders.
-    let subdirs: Vec<PathBuf> = std::fs::read_dir(&folder)?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    let subdirs: Vec<PathBuf> = std::fs::read_dir(&folder)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
     if files_in(&folder)?.is_empty() && subdirs.len() == 1 {
         folder = subdirs[0].clone();
     }
@@ -262,26 +330,44 @@ pub fn plan_dictionary(root: &Path, source: &Path, target: Target) -> Result<Ins
         } else {
             ""
         };
-        return Err(Error::Refused(format!("{name} has no .idx file, so it is not a StarDict dictionary.{hint}")));
+        return Err(Error::Refused(format!(
+            "{name} has no .idx file, so it is not a StarDict dictionary.{hint}"
+        )));
     };
     let stem = &idx[..idx.len() - 4];
     let mut magic = [0u8; 2];
-    std::fs::File::open(folder.join(idx))?.read_exact(&mut magic).ok();
+    std::fs::File::open(folder.join(idx))?
+        .read_exact(&mut magic)
+        .ok();
     if magic == [0x1F, 0x8B] {
-        return Err(Error::Refused(format!("{idx} is gzip-compressed; the reader needs it uncompressed.")));
+        return Err(Error::Refused(format!(
+            "{idx} is gzip-compressed; the reader needs it uncompressed."
+        )));
     }
-    if !names.iter().any(|n| *n == format!("{stem}.dict") || *n == format!("{stem}.dict.dz")) {
-        return Err(Error::Refused(format!("{name} has {idx} but no {stem}.dict or {stem}.dict.dz.")));
+    if !names
+        .iter()
+        .any(|n| *n == format!("{stem}.dict") || *n == format!("{stem}.dict.dz"))
+    {
+        return Err(Error::Refused(format!(
+            "{name} has {idx} but no {stem}.dict or {stem}.dict.dz."
+        )));
     }
 
     let parent = folder_on_card(root, ".dictionaries", "dictionaries");
     let dest = Path::new(parent).join(&name);
-    let replaces = root.join(&dest).is_dir().then(|| format!("the installed dictionary {}", dest.display()));
+    let replaces = root
+        .join(&dest)
+        .is_dir()
+        .then(|| format!("the installed dictionary {}", dest.display()));
     Ok(Install {
         kind: Kind::Dictionary,
         name,
         dest,
-        files: files.into_iter().filter(|p| folder_name(p).unwrap().starts_with(stem)).map(|p| (folder_name(&p).unwrap(), Source::File(p))).collect(),
+        files: files
+            .into_iter()
+            .filter(|p| folder_name(p).unwrap().starts_with(stem))
+            .map(|p| (folder_name(&p).unwrap(), Source::File(p)))
+            .collect(),
         replaces,
         target: Target::CrossInk,
     })
@@ -297,21 +383,48 @@ fn plan_stock_dictionary(root: &Path, zip_path: &Path) -> Result<Install> {
         )));
     }
     let not_stardict = |why: &str| Error::Refused(format!("{name} is not a StarDict ZIP: {why}."));
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?).map_err(|e| not_stardict(&e.to_string()))?;
-    let names: Vec<String> = archive.file_names().map(|n| n.map(|n| n.into_owned())).collect::<std::result::Result<_, _>>().map_err(|e| not_stardict(&e.to_string()))?;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?)
+        .map_err(|e| not_stardict(&e.to_string()))?;
+    let names: Vec<String> = archive
+        .file_names()
+        .map(|n| n.map(|n| n.into_owned()))
+        .collect::<std::result::Result<_, _>>()
+        .map_err(|e| not_stardict(&e.to_string()))?;
     let ends = |n: &String, suffix: &str| n.to_lowercase().ends_with(suffix);
-    let Some(ifo_name) = names.iter().find(|n| ends(n, ".ifo")).cloned() else { return Err(not_stardict("it has no .ifo file")) };
-    if !names.iter().any(|n| ends(n, ".dict") || ends(n, ".dict.dz")) {
+    let Some(ifo_name) = names.iter().find(|n| ends(n, ".ifo")).cloned() else {
+        return Err(not_stardict("it has no .ifo file"));
+    };
+    if !names
+        .iter()
+        .any(|n| ends(n, ".dict") || ends(n, ".dict.dz"))
+    {
         return Err(not_stardict("it has no .dict or .dict.dz file"));
     }
     let mut head = [0u8; 24];
-    archive.by_name(&ifo_name).map_err(|e| not_stardict(&e.to_string()))?.read_exact(&mut head).ok();
+    archive
+        .by_name(&ifo_name)
+        .map_err(|e| not_stardict(&e.to_string()))?
+        .read_exact(&mut head)
+        .ok();
     if &head != b"StarDict's dict ifo file" {
-        return Err(not_stardict("its .ifo does not start with StarDict's header"));
+        return Err(not_stardict(
+            "its .ifo does not start with StarDict's header",
+        ));
     }
     let dest = PathBuf::from("dictionaries");
-    let replaces = root.join(&dest).join(&name).is_file().then(|| format!("dictionaries/{name}"));
-    Ok(Install { kind: Kind::Dictionary, files: vec![(name.clone(), Source::File(zip_path.to_path_buf()))], name, dest, replaces, target: Target::Stock })
+    let replaces = root
+        .join(&dest)
+        .join(&name)
+        .is_file()
+        .then(|| format!("dictionaries/{name}"));
+    Ok(Install {
+        kind: Kind::Dictionary,
+        files: vec![(name.clone(), Source::File(zip_path.to_path_buf()))],
+        name,
+        dest,
+        replaces,
+        target: Target::Stock,
+    })
 }
 
 /// Any PNG or JPEG, converted to a 480×800 grayscale BMP. The image fits inside white borders,
@@ -325,23 +438,47 @@ pub fn plan_sleep_image(root: &Path, image: &Path, target: Target) -> Result<Ins
         .map_err(|e| Error::Refused(format!("Cannot read {} as an image: {e}", image.display())))?
         .to_luma8();
     let (bmp, dest) = match target {
-        Target::CrossInk => (encode_bmp(&fit(&decoded), false), folder_on_card(root, ".sleep", "sleep")),
+        Target::CrossInk => (
+            encode_bmp(&fit(&decoded), false),
+            folder_on_card(root, ".sleep", "sleep"),
+        ),
         Target::Stock => (encode_bmp(&fit(&decoded), true), "wallpaper"),
     };
     let dest = PathBuf::from(dest);
-    let stem = image.file_stem().map_or("sleep".into(), |s| s.to_string_lossy().into_owned());
+    let stem = image
+        .file_stem()
+        .map_or("sleep".into(), |s| s.to_string_lossy().into_owned());
     let file = format!("{stem}.bmp");
-    let replaces = root.join(&dest).join(&file).is_file().then(|| format!("{}/{file}", dest.display()));
-    Ok(Install { kind: Kind::SleepImage, name: file.clone(), dest, files: vec![(file, Source::Bytes(bmp))], replaces, target })
+    let replaces = root
+        .join(&dest)
+        .join(&file)
+        .is_file()
+        .then(|| format!("{}/{file}", dest.display()));
+    Ok(Install {
+        kind: Kind::SleepImage,
+        name: file.clone(),
+        dest,
+        files: vec![(file, Source::Bytes(bmp))],
+        replaces,
+        target,
+    })
 }
 
 fn fit(src: &image::GrayImage) -> image::GrayImage {
     let (w, h) = SCREEN;
     let scale = (w as f64 / src.width() as f64).min(h as f64 / src.height() as f64);
-    let (sw, sh) = (((src.width() as f64 * scale).round() as u32).max(1), ((src.height() as f64 * scale).round() as u32).max(1));
+    let (sw, sh) = (
+        ((src.width() as f64 * scale).round() as u32).max(1),
+        ((src.height() as f64 * scale).round() as u32).max(1),
+    );
     let scaled = image::imageops::resize(src, sw, sh, image::imageops::FilterType::Lanczos3);
     let mut out = image::GrayImage::from_pixel(w, h, image::Luma([255]));
-    image::imageops::overlay(&mut out, &scaled, (i64::from(w) - i64::from(sw)) / 2, (i64::from(h) - i64::from(sh)) / 2);
+    image::imageops::overlay(
+        &mut out,
+        &scaled,
+        (i64::from(w) - i64::from(sw)) / 2,
+        (i64::from(h) - i64::from(sh)) / 2,
+    );
     out
 }
 
@@ -400,7 +537,11 @@ pub fn apply(root: &Path, install: &Install, progress: &mut dyn FnMut(Progress))
     let total: u64 = install.files.iter().map(|(_, source)| size(source)).sum();
     let mut done = 0;
     let dir = root.join(&install.dest);
-    let created: Vec<PathBuf> = dir.ancestors().take_while(|d| *d != root && !d.exists()).map(Path::to_path_buf).collect();
+    let created: Vec<PathBuf> = dir
+        .ancestors()
+        .take_while(|d| *d != root && !d.exists())
+        .map(Path::to_path_buf)
+        .collect();
     std::fs::create_dir_all(&dir)?;
     for folder in &created {
         remove_apple_double(folder)?;
@@ -414,15 +555,25 @@ pub fn apply(root: &Path, install: &Install, progress: &mut dyn FnMut(Progress))
         std::fs::write(&part, &data)?;
         std::fs::rename(&part, dir.join(name))?;
         if Sha256::digest(std::fs::read(dir.join(name))?) != Sha256::digest(&data) {
-            return Err(Error::Refused(format!("{name} did not read back the same from the card.")));
+            return Err(Error::Refused(format!(
+                "{name} did not read back the same from the card."
+            )));
         }
         remove_apple_double(&dir.join(name))?;
         done += data.len() as u64;
-        progress(Progress { step: Step::Writing, done, total: total.max(done) });
+        progress(Progress {
+            step: Step::Writing,
+            done,
+            total: total.max(done),
+        });
     }
     if install.owns_folder() {
         for old in files_in(&dir)? {
-            if !install.files.iter().any(|(name, _)| old.file_name().is_some_and(|n| n == name.as_str())) {
+            if !install
+                .files
+                .iter()
+                .any(|(name, _)| old.file_name().is_some_and(|n| n == name.as_str()))
+            {
                 std::fs::remove_file(old)?;
             }
         }
@@ -462,25 +613,49 @@ mod tests {
         let plan = plan_font(card.path(), &ttf, Some(Model::X4Classic), Target::CrossInk).unwrap();
         assert_eq!(plan.dest, Path::new(".fonts/Bitter"));
         assert_eq!(plan.files.len(), 1, "only font files are copied");
-        assert!(plan_font(card.path(), &ttf, Some(Model::X4), Target::CrossInk).is_err(), "the X4 cannot load .ttf");
-        assert!(plan_font(card.path(), &ttf, None, Target::CrossInk).is_err(), "an unknown model never gets .ttf");
+        assert!(
+            plan_font(card.path(), &ttf, Some(Model::X4), Target::CrossInk).is_err(),
+            "the X4 cannot load .ttf"
+        );
+        assert!(
+            plan_font(card.path(), &ttf, None, Target::CrossInk).is_err(),
+            "an unknown model never gets .ttf"
+        );
 
         // Google Fonts' Bitter[wght].ttf: an sfnt whose second table is `fvar`.
         let variable = src.path().join("BitterVF");
-        touch(&variable.join("Bitter[wght].ttf"), &sfnt(&[b"cmap", b"fvar", b"glyf"]));
-        assert!(matches!(plan_font(card.path(), &variable, Some(Model::X4Classic), Target::CrossInk), Err(Error::Refused(why)) if why.contains("variable")));
+        touch(
+            &variable.join("Bitter[wght].ttf"),
+            &sfnt(&[b"cmap", b"fvar", b"glyf"]),
+        );
+        assert!(
+            matches!(plan_font(card.path(), &variable, Some(Model::X4Classic), Target::CrossInk), Err(Error::Refused(why)) if why.contains("variable"))
+        );
 
         touch(&ttf.join("Bitter_12.cpfont"), b"pack");
-        assert!(plan_font(card.path(), &ttf, Some(Model::X4Classic), Target::CrossInk).is_err(), "mixed kinds are refused");
+        assert!(
+            plan_font(card.path(), &ttf, Some(Model::X4Classic), Target::CrossInk).is_err(),
+            "mixed kinds are refused"
+        );
 
         let packs = src.path().join("Literata");
         touch(&packs.join("Literata_12.cpfont"), b"pack");
         touch(&card.path().join("fonts/Literata/old.cpfont"), b"old");
         let plan = plan_font(card.path(), &packs, None, Target::CrossInk).unwrap();
-        assert_eq!(plan.replaces.as_deref(), Some("the installed family fonts/Literata"));
+        assert_eq!(
+            plan.replaces.as_deref(),
+            Some("the installed family fonts/Literata")
+        );
         apply(card.path(), &plan, &mut |_| {}).unwrap();
-        let left: Vec<_> = std::fs::read_dir(card.path().join("fonts/Literata")).unwrap().map(|e| e.unwrap().file_name()).collect();
-        assert_eq!(left, ["Literata_12.cpfont"], "the old family is replaced in place, not left beside a new copy");
+        let left: Vec<_> = std::fs::read_dir(card.path().join("fonts/Literata"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            left,
+            ["Literata_12.cpfont"],
+            "the old family is replaced in place, not left beside a new copy"
+        );
         assert!(!card.path().join(".fonts").exists());
     }
 
@@ -494,14 +669,28 @@ mod tests {
 
         let card = tempfile::tempdir().unwrap();
         let plan = plan_dictionary(card.path(), &dict, Target::CrossInk).unwrap();
-        assert_eq!(plan.dest, Path::new(".dictionaries/Webster"), "the nested folder is flattened");
+        assert_eq!(
+            plan.dest,
+            Path::new(".dictionaries/Webster"),
+            "the nested folder is flattened"
+        );
         assert_eq!(plan.files.len(), 3);
 
         // With only /dictionaries/ on the card, a new /.dictionaries/ would hide the old ones.
         std::fs::create_dir(card.path().join("dictionaries")).unwrap();
-        assert_eq!(plan_dictionary(card.path(), &dict, Target::CrossInk).unwrap().dest, Path::new("dictionaries/Webster"));
+        assert_eq!(
+            plan_dictionary(card.path(), &dict, Target::CrossInk)
+                .unwrap()
+                .dest,
+            Path::new("dictionaries/Webster")
+        );
         std::fs::create_dir(card.path().join(".dictionaries")).unwrap();
-        assert_eq!(plan_dictionary(card.path(), &dict, Target::CrossInk).unwrap().dest, Path::new(".dictionaries/Webster"));
+        assert_eq!(
+            plan_dictionary(card.path(), &dict, Target::CrossInk)
+                .unwrap()
+                .dest,
+            Path::new(".dictionaries/Webster")
+        );
     }
 
     #[test]
@@ -511,7 +700,9 @@ mod tests {
         let gz = src.path().join("Gz");
         touch(&gz.join("a.idx.gz"), b"x");
         touch(&gz.join("a.dict"), b"x");
-        assert!(matches!(plan_dictionary(card.path(), &gz, Target::CrossInk), Err(Error::Refused(why)) if why.contains("decompressed")));
+        assert!(
+            matches!(plan_dictionary(card.path(), &gz, Target::CrossInk), Err(Error::Refused(why)) if why.contains("decompressed"))
+        );
 
         let disguised = src.path().join("Disguised");
         touch(&disguised.join("a.idx"), &[0x1F, 0x8B, 8, 0]);
@@ -528,14 +719,21 @@ mod tests {
     fn sleep_image_is_a_bottom_up_480x800_gray_bmp() {
         let src = tempfile::tempdir().unwrap();
         // 200×100 landscape, white except a black top-left quadrant, so a flip in either axis shows.
-        let img = image::GrayImage::from_fn(200, 100, |x, y| image::Luma([if x < 100 && y < 50 { 0 } else { 255 }]));
+        let img = image::GrayImage::from_fn(200, 100, |x, y| {
+            image::Luma([if x < 100 && y < 50 { 0 } else { 255 }])
+        });
         let path = src.path().join("cat.png");
         img.save(&path).unwrap();
         let card = tempfile::tempdir().unwrap();
 
         let plan = plan_sleep_image(card.path(), &path, Target::CrossInk).unwrap();
-        assert_eq!((plan.dest.as_path(), plan.name.as_str()), (Path::new(".sleep"), "cat.bmp"));
-        let Source::Bytes(bmp) = &plan.files[0].1 else { panic!() };
+        assert_eq!(
+            (plan.dest.as_path(), plan.name.as_str()),
+            (Path::new(".sleep"), "cat.bmp")
+        );
+        let Source::Bytes(bmp) = &plan.files[0].1 else {
+            panic!()
+        };
         let u32_at = |i: usize| u32::from_le_bytes(bmp[i..i + 4].try_into().unwrap());
         assert_eq!(&bmp[..2], b"BM");
         assert_eq!((u32_at(18), u32_at(22)), (480, 800));
@@ -552,7 +750,12 @@ mod tests {
 
         // With only /sleep/ on the card, the reader would ignore a new /.sleep/.
         std::fs::create_dir(card.path().join("sleep")).unwrap();
-        assert_eq!(plan_sleep_image(card.path(), &path, Target::CrossInk).unwrap().dest, Path::new("sleep"));
+        assert_eq!(
+            plan_sleep_image(card.path(), &path, Target::CrossInk)
+                .unwrap()
+                .dest,
+            Path::new("sleep")
+        );
     }
 
     #[test]
@@ -564,8 +767,15 @@ mod tests {
         let plan = plan_font(card.path(), &fam, None, Target::CrossInk).unwrap();
         apply(card.path(), &plan, &mut |_| {}).unwrap();
         let dir = card.path().join(".fonts/Lexend");
-        assert_eq!(std::fs::read(dir.join("Lexend_12.cpfont")).unwrap(), b"twelve");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no .part file is left");
+        assert_eq!(
+            std::fs::read(dir.join("Lexend_12.cpfont")).unwrap(),
+            b"twelve"
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no .part file is left"
+        );
         assert!(check_card(Path::new("/")).is_err());
 
         // Replacing the .cpfont family with static .ttf files must not leave a mixed family.
@@ -574,21 +784,30 @@ mod tests {
         let plan = plan_font(card.path(), &ttf, Some(Model::X4Classic), Target::CrossInk).unwrap();
         assert!(plan.replaces.is_some());
         apply(card.path(), &plan, &mut |_| {}).unwrap();
-        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
         assert_eq!(left, ["Lexend-Regular.ttf"]);
 
         // The shared sleep folder keeps the other images.
         touch(&card.path().join(".sleep/other.bmp"), b"bmp");
         let png = src.path().join("new.png");
         image::GrayImage::new(4, 4).save(&png).unwrap();
-        apply(card.path(), &plan_sleep_image(card.path(), &png, Target::CrossInk).unwrap(), &mut |_| {}).unwrap();
+        apply(
+            card.path(),
+            &plan_sleep_image(card.path(), &png, Target::CrossInk).unwrap(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert!(card.path().join(".sleep/other.bmp").is_file());
     }
 
     fn zip_with(path: &Path, entries: &[(&str, &[u8])]) {
         use std::io::Write;
         let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
-        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
         for (name, bytes) in entries {
             zip.start_file(*name, stored).unwrap();
             zip.write_all(bytes).unwrap();
@@ -603,7 +822,11 @@ mod tests {
         std::fs::create_dir(card.path().join("XTCache")).unwrap();
         assert_eq!(detect_target(card.path()), Some(Target::Stock));
         std::fs::create_dir(card.path().join(".crosspoint")).unwrap();
-        assert_eq!(detect_target(card.path()), None, "a card used by both firmwares is the user's call");
+        assert_eq!(
+            detect_target(card.path()),
+            None,
+            "a card used by both firmwares is the user's call"
+        );
     }
 
     #[test]
@@ -620,32 +843,70 @@ mod tests {
         assert_eq!(plan.dest, Path::new("fonts"));
         apply(card.path(), &plan, &mut |_| {}).unwrap();
         assert!(card.path().join("fonts/Bitter-Bold.ttf").is_file());
-        assert!(card.path().join("fonts/Other.ttf").is_file(), "other fonts stay");
+        assert!(
+            card.path().join("fonts/Other.ttf").is_file(),
+            "other fonts stay"
+        );
         assert!(plan_font(card.path(), &fam, Some(Model::X4), Target::Stock).is_err());
         let packs = src.path().join("Packs");
         touch(&packs.join("Lexend_12.cpfont"), b"pack");
-        assert!(matches!(plan_font(card.path(), &packs, Some(Model::X4Classic), Target::Stock), Err(Error::Refused(why)) if why.contains(".cpfont")));
+        assert!(
+            matches!(plan_font(card.path(), &packs, Some(Model::X4Classic), Target::Stock), Err(Error::Refused(why)) if why.contains(".cpfont"))
+        );
 
         // Dictionaries: the StarDict ZIP itself, unchanged, in dictionaries/.
         let good = src.path().join("en-vi.zip");
-        zip_with(&good, &[("en-vi/en-vi.ifo", b"StarDict's dict ifo file\nversion=2.4.2\n"), ("en-vi/en-vi.idx", b"i"), ("en-vi/en-vi.dict.dz", b"d")]);
+        zip_with(
+            &good,
+            &[
+                (
+                    "en-vi/en-vi.ifo",
+                    b"StarDict's dict ifo file\nversion=2.4.2\n",
+                ),
+                ("en-vi/en-vi.idx", b"i"),
+                ("en-vi/en-vi.dict.dz", b"d"),
+            ],
+        );
         let plan = plan_dictionary(card.path(), &good, Target::Stock).unwrap();
-        assert_eq!((plan.dest.as_path(), plan.name.as_str()), (Path::new("dictionaries"), "en-vi.zip"));
+        assert_eq!(
+            (plan.dest.as_path(), plan.name.as_str()),
+            (Path::new("dictionaries"), "en-vi.zip")
+        );
         apply(card.path(), &plan, &mut |_| {}).unwrap();
-        assert_eq!(std::fs::read(card.path().join("dictionaries/en-vi.zip")).unwrap(), std::fs::read(&good).unwrap());
+        assert_eq!(
+            std::fs::read(card.path().join("dictionaries/en-vi.zip")).unwrap(),
+            std::fs::read(&good).unwrap()
+        );
         let fake = src.path().join("fake.zip");
-        zip_with(&fake, &[("fake.ifo", b"not a header at all here"), ("fake.dict", b"d")]);
+        zip_with(
+            &fake,
+            &[
+                ("fake.ifo", b"not a header at all here"),
+                ("fake.dict", b"d"),
+            ],
+        );
         assert!(plan_dictionary(card.path(), &fake, Target::Stock).is_err());
-        assert!(plan_dictionary(card.path(), src.path(), Target::Stock).is_err(), "a folder is refused");
+        assert!(
+            plan_dictionary(card.path(), src.path(), Target::Stock).is_err(),
+            "a folder is refused"
+        );
 
         // Sleep image: a 24-bit 480×800 BMP in wallpaper/, which is exactly 54 + 1440 × 800 bytes.
         let png = src.path().join("cat.png");
-        image::GrayImage::from_pixel(10, 10, image::Luma([0])).save(&png).unwrap();
+        image::GrayImage::from_pixel(10, 10, image::Luma([0]))
+            .save(&png)
+            .unwrap();
         let plan = plan_sleep_image(card.path(), &png, Target::Stock).unwrap();
         assert_eq!(plan.dest, Path::new("wallpaper"));
-        let Source::Bytes(bmp) = &plan.files[0].1 else { panic!() };
+        let Source::Bytes(bmp) = &plan.files[0].1 else {
+            panic!()
+        };
         assert_eq!(bmp.len(), 1_152_054);
         assert_eq!(u16::from_le_bytes([bmp[28], bmp[29]]), 24);
-        assert_eq!(&bmp[54..57], [255, 255, 255], "bottom-left is the white border");
+        assert_eq!(
+            &bmp[54..57],
+            [255, 255, 255],
+            "bottom-left is the white border"
+        );
     }
 }

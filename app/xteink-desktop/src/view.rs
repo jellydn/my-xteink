@@ -3,8 +3,8 @@
 
 use rune::tok::{self, Theme, radius, space, type_};
 use rune::{Color, Cx, El, ScrollSpec, col, el, row, text, text_input};
-use xteink_core::catalog::Collection;
 use xteink_core::backup::{Backup, Safety};
+use xteink_core::catalog::Collection;
 use xteink_core::device::{DeviceInfo, Model, Step};
 use xteink_core::firmware::Firmware;
 use xteink_core::ports::Port;
@@ -24,18 +24,65 @@ pub(crate) struct Paint {
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
-    let p = Paint { t: tok::theme(dark), accent: tok::accent(0, dark), good: tok::accent(4, dark), danger: tok::accent(2, dark) };
-    let header = row().key("header").w_full().justify_between().center_y()
+    let p = Paint {
+        t: tok::theme(dark),
+        accent: tok::accent(0, dark),
+        good: tok::accent(4, dark),
+        danger: tok::accent(2, dark),
+    };
+    let header = row()
+        .key("header")
+        .w_full()
+        .justify_between()
+        .center_y()
         // The title gives way, so the header buttons always fit the window.
-        .child(col().grow(1.0).shrink().gap(space::S1)
-            .child(text("XTEINK X4").font(rune::tok::TextStyle::new(18.0, 600.0)).color(p.t.text))
-            .child(text("Backup, restore and firmware install for CrossInk and CrossPoint").w_full().wrap().font(type_::BODY).color(p.t.text_secondary)))
-        .child(row().gap(space::S2)
-            .child(button(p, "check-update", "Check for updates", Kind::Plain, true, |s: &mut State, _| s.check_for_updates(true)))
-            .child(button(p, "rescan", "Rescan", Kind::Plain, s.busy.is_none(), |s: &mut State, _| s.rescan())));
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .gap(space::S1)
+                .child(
+                    text("XTEINK X4")
+                        .font(rune::tok::TextStyle::new(18.0, 600.0))
+                        .color(p.t.text),
+                )
+                .child(
+                    text("Backup, restore and firmware install for CrossInk and CrossPoint")
+                        .w_full()
+                        .wrap()
+                        .font(type_::BODY)
+                        .color(p.t.text_secondary),
+                ),
+        )
+        .child(
+            row()
+                .gap(space::S2)
+                .child(button(
+                    p,
+                    "check-update",
+                    "Check for updates",
+                    Kind::Plain,
+                    true,
+                    |s: &mut State, _| s.check_for_updates(true),
+                ))
+                .child(button(
+                    p,
+                    "rescan",
+                    "Rescan",
+                    Kind::Plain,
+                    s.busy.is_none(),
+                    |s: &mut State, _| s.rescan(),
+                )),
+        );
 
     // The cards scroll; the header and the job status stay in view.
-    let cards = col().key("cards").w_full().grow(1.0).shrink().gap(space::S3).scroll(ScrollSpec::default())
+    let cards = col()
+        .key("cards")
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .gap(space::S3)
+        .scroll(ScrollSpec::default())
         .child(guided::guided_card(s, p))
         .child(ports_card(s, p))
         .child(device_card(s, p))
@@ -43,22 +90,56 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(sd_card(s, p))
         .child(wifi_card(s, p))
         .child(guided::whole_card(s, p));
-    col().key("root").w_full().h_full().padding(space::S6).gap(space::S3).fill(p.t.bg)
+    col()
+        .key("root")
+        .w_full()
+        .h_full()
+        .padding(space::S6)
+        .gap(space::S3)
+        .fill(p.t.bg)
         .child(header)
         .children(update_banner(s, p))
         .child(cards)
         .children(status(s, p))
-        .children(s.backups.as_ref().map(|list| backups_sheet(s, list.as_deref(), p)))
+        .children(
+            s.backups
+                .as_ref()
+                .map(|list| backups_sheet(s, list.as_deref(), p)),
+        )
         .children(s.confirm.as_ref().map(|chosen| confirm_sheet(s, chosen, p)))
         .children(s.install.as_ref().map(|chosen| install_sheet(s, chosen, p)))
-        .children(s.stock_mismatch.as_ref().map(|(chosen, mismatch)| mismatch_sheet(chosen, mismatch, p)))
-        .children(s.repartition.as_ref().map(|chosen| repartition_sheet(s, chosen, p)))
-        .children(s.full_flash.as_ref().map(|chosen| full_flash_sheet(s, chosen, p)))
+        .children(
+            s.stock_mismatch
+                .as_ref()
+                .map(|(chosen, mismatch)| mismatch_sheet(chosen, mismatch, p)),
+        )
+        .children(
+            s.repartition
+                .as_ref()
+                .map(|chosen| repartition_sheet(s, chosen, p)),
+        )
+        .children(
+            s.full_flash
+                .as_ref()
+                .map(|chosen| full_flash_sheet(s, chosen, p)),
+        )
         .children(s.catalog.as_ref().map(|open| catalog_sheet(s, open, p)))
         .children(s.sd_install.as_ref().map(|plan| sd_sheet(s, plan, p)))
-        .children(s.settings_restore.as_ref().map(|(backup, plan)| settings_sheet(s, backup, plan, p)))
-        .children(s.wifi_change.as_ref().map(|change| wifi_sheet(s, change, p)))
-        .children(s.card_restore.as_ref().map(|plan| guided::card_restore_sheet(s, plan, p)))
+        .children(
+            s.settings_restore
+                .as_ref()
+                .map(|(backup, plan)| settings_sheet(s, backup, plan, p)),
+        )
+        .children(
+            s.wifi_change
+                .as_ref()
+                .map(|change| wifi_sheet(s, change, p)),
+        )
+        .children(
+            s.card_restore
+                .as_ref()
+                .map(|plan| guided::card_restore_sheet(s, plan, p)),
+        )
         .children(s.confirm_no_backup.then(|| no_backup_sheet(p)))
 }
 
@@ -69,25 +150,70 @@ fn update_banner(s: &State, p: Paint) -> Option<El> {
     let idle = s.busy.is_none();
     let (line, action) = if s.updated {
         (
-            format!("XTEINK Desktop {} is installed. Restart to use it.", found.version),
-            button(p, "restart", "Restart", Kind::Primary, idle, |_: &mut State, tx| tx.relaunch()),
+            format!(
+                "XTEINK Desktop {} is installed. Restart to use it.",
+                found.version
+            ),
+            button(
+                p,
+                "restart",
+                "Restart",
+                Kind::Primary,
+                idle,
+                |_: &mut State, tx| tx.relaunch(),
+            ),
         )
     } else {
         (
-            format!("XTEINK Desktop {} is available. You have {}.", found.version, crate::VERSION),
-            button(p, "install-update", "Install update", Kind::Primary, idle, |s: &mut State, _| s.install_update()),
+            format!(
+                "XTEINK Desktop {} is available. You have {}.",
+                found.version,
+                crate::VERSION
+            ),
+            button(
+                p,
+                "install-update",
+                "Install update",
+                Kind::Primary,
+                idle,
+                |s: &mut State, _| s.install_update(),
+            ),
         )
     };
-    let notes = button(p, "release-notes", "What's new", Kind::Plain, true, |s: &mut State, tx| {
-        if let Some(found) = &s.update {
-            let _ = tx.open_url(&found.page);
-        }
-    });
-    Some(row().key("update").role("status").w_full().gap(space::S2).center_y().padding(space::S3).radius(radius::LG)
-        .fill(p.t.card).border(1.0, p.accent)
-        .child(text(line).grow(1.0).shrink().wrap().font(type_::BODY).color(p.t.text))
-        .child(notes)
-        .child(action))
+    let notes = button(
+        p,
+        "release-notes",
+        "What's new",
+        Kind::Plain,
+        true,
+        |s: &mut State, tx| {
+            if let Some(found) = &s.update {
+                let _ = tx.open_url(&found.page);
+            }
+        },
+    );
+    Some(
+        row()
+            .key("update")
+            .role("status")
+            .w_full()
+            .gap(space::S2)
+            .center_y()
+            .padding(space::S3)
+            .radius(radius::LG)
+            .fill(p.t.card)
+            .border(1.0, p.accent)
+            .child(
+                text(line)
+                    .grow(1.0)
+                    .shrink()
+                    .wrap()
+                    .font(type_::BODY)
+                    .color(p.t.text),
+            )
+            .child(notes)
+            .child(action),
+    )
 }
 
 /// CrossInk's web API over Wi-Fi. The reader must show File Transfer, on the same network as
@@ -96,13 +222,38 @@ fn wifi_card(s: &State, p: Paint) -> El {
     let idle = s.busy.is_none();
     let connected = s.web.is_some() && idle;
     let field = |edit: &rune::TextEdit, key: &'static str, label: &'static str| {
-        text_input(edit, type_::BODY).key(key).label(label).single_line().placeholder(label, p.t.text_secondary).color(p.t.text)
+        text_input(edit, type_::BODY)
+            .key(key)
+            .label(label)
+            .single_line()
+            .placeholder(label, p.t.text_secondary)
+            .color(p.t.text)
             // 13 pt body text is about 18 pt tall; 6 pt above it centers it in the 30 pt row.
-            .grow(1.0).h(30.0).px(space::S2).py(6.0).radius(radius::MD).fill(p.t.control_track)
+            .grow(1.0)
+            .h(30.0)
+            .px(space::S2)
+            .py(6.0)
+            .radius(radius::MD)
+            .fill(p.t.control_track)
     };
-    let address = row().key("web-address").w_full().gap(space::S2).center_y()
-        .child(field(&s.host, "host", "Reader address").on_edit(|s: &mut State| &mut s.host).on_submit(|s: &mut State, _| s.connect_web()))
-        .child(button(p, "web-connect", "Connect", Kind::Plain, idle, |s: &mut State, _| s.connect_web()));
+    let address = row()
+        .key("web-address")
+        .w_full()
+        .gap(space::S2)
+        .center_y()
+        .child(
+            field(&s.host, "host", "Reader address")
+                .on_edit(|s: &mut State| &mut s.host)
+                .on_submit(|s: &mut State, _| s.connect_web()),
+        )
+        .child(button(
+            p,
+            "web-connect",
+            "Connect",
+            Kind::Plain,
+            idle,
+            |s: &mut State, _| s.connect_web(),
+        ));
     let mut body = vec![address];
     match &s.web {
         None => body.push(text("On the reader, open File Transfer and join Wi-Fi or start its hotspot. Then type the address it shows, or keep crosspoint.local, and Connect.")
@@ -128,55 +279,150 @@ fn wifi_card(s: &State, p: Paint) -> El {
             }));
         }
     }
-    let add = row().key("wifi-form").w_full().gap(space::S2).center_y()
+    let add = row()
+        .key("wifi-form")
+        .w_full()
+        .gap(space::S2)
+        .center_y()
         .child(field(&s.ssid, "ssid", "Network name").on_edit(|s: &mut State| &mut s.ssid))
         .child(field(&s.password, "password", "Password").on_edit(|s: &mut State| &mut s.password))
-        .child(button(p, "wifi-save", "Save network…", Kind::Plain, connected, |s: &mut State, _| s.ask_save_network()));
-    let settings = row().key("settings-actions").gap(space::S2)
-        .child(button(p, "settings-backup", "Back up settings", Kind::Primary, connected, |s: &mut State, _| s.back_up_settings()))
-        .child(button(p, "settings-restore", "Restore settings…", Kind::Plain, connected, |s: &mut State, tx| { s.guided = None; s.choose_settings_restore(tx) }));
-    card(p, "wifi", "Wi-Fi and settings (CrossInk)").children(body).child(add).child(settings)
+        .child(button(
+            p,
+            "wifi-save",
+            "Save network…",
+            Kind::Plain,
+            connected,
+            |s: &mut State, _| s.ask_save_network(),
+        ));
+    let settings = row()
+        .key("settings-actions")
+        .gap(space::S2)
+        .child(button(
+            p,
+            "settings-backup",
+            "Back up settings",
+            Kind::Primary,
+            connected,
+            |s: &mut State, _| s.back_up_settings(),
+        ))
+        .child(button(
+            p,
+            "settings-restore",
+            "Restore settings…",
+            Kind::Plain,
+            connected,
+            |s: &mut State, tx| {
+                s.guided = None;
+                s.choose_settings_restore(tx)
+            },
+        ));
+    card(p, "wifi", "Wi-Fi and settings (CrossInk)")
+        .children(body)
+        .child(add)
+        .child(settings)
 }
 
 fn settings_sheet(s: &State, backup: &SettingsBackup, plan: &Plan, p: Paint) -> El {
-    let names: Vec<String> = plan.changes.keys()
-        .map(|key| backup.settings.iter().find(|x| &x.key == key).map_or(key.clone(), |x| x.name.clone()))
+    let names: Vec<String> = plan
+        .changes
+        .keys()
+        .map(|key| {
+            backup
+                .settings
+                .iter()
+                .find(|x| &x.key == key)
+                .map_or(key.clone(), |x| x.name.clone())
+        })
         .collect();
-    let to = s.web.as_ref().map_or("the reader".to_string(), |c| format!("CrossInk {} at {}", c.status.version, c.host));
-    let skipped = if plan.skipped.is_empty() { String::new() } else { format!("\n\nNot restored:\n• {}", plan.skipped.join("\n• ")) };
+    let to = s.web.as_ref().map_or("the reader".to_string(), |c| {
+        format!("CrossInk {} at {}", c.status.version, c.host)
+    });
+    let skipped = if plan.skipped.is_empty() {
+        String::new()
+    } else {
+        format!("\n\nNot restored:\n• {}", plan.skipped.join("\n• "))
+    };
     let body = format!(
         "This writes {} setting(s) from the backup of CrossInk {} ({} settings) to {to}:\n\n{}{skipped}\n\nThe reader saves them at once. Wi-Fi networks are not changed: the backup holds their names only.",
-        plan.changes.len(), backup.status.version, backup.settings.len(),
-        if names.is_empty() { "Nothing differs.".to_string() } else { names.join(", ") }
+        plan.changes.len(),
+        backup.status.version,
+        backup.settings.len(),
+        if names.is_empty() {
+            "Nothing differs.".to_string()
+        } else {
+            names.join(", ")
+        }
     );
-    let refusal = match s.web.as_ref().map(|c| web::check_restore_target(backup, &c.status)) {
+    let refusal = match s
+        .web
+        .as_ref()
+        .map(|c| web::check_restore_target(backup, &c.status))
+    {
         Some(Err(e)) => Some(e.to_string()),
         _ if plan.changes.is_empty() => Some("The reader already has these settings.".to_string()),
         _ => None,
     };
-    let confirm = button(p, "confirm-settings", "Write settings", Kind::Primary, true, |s: &mut State, _| s.settings_restore_confirmed());
-    sheet(p, "Restore the reader's settings?", body, refusal, confirm, |s| s.settings_restore = None)
+    let confirm = button(
+        p,
+        "confirm-settings",
+        "Write settings",
+        Kind::Primary,
+        true,
+        |s: &mut State, _| s.settings_restore_confirmed(),
+    );
+    sheet(
+        p,
+        "Restore the reader's settings?",
+        body,
+        refusal,
+        confirm,
+        |s| s.settings_restore = None,
+    )
 }
 
 fn wifi_sheet(s: &State, change: &WifiChange, p: Paint) -> El {
-    let to = s.web.as_ref().map_or("the reader".to_string(), |c| c.host.clone());
+    let to = s
+        .web
+        .as_ref()
+        .map_or("the reader".to_string(), |c| c.host.clone());
     let (title, body, label) = match change {
-        WifiChange::Save { ssid, password, index } => {
-            let what = if index.is_some() { "updates the saved network" } else { "adds the network" };
+        WifiChange::Save {
+            ssid,
+            password,
+            index,
+        } => {
+            let what = if index.is_some() {
+                "updates the saved network"
+            } else {
+                "adds the network"
+            };
             let secret = match password {
                 None => "It keeps the saved password.",
                 Some(p) if p.is_empty() => "It saves it as an open network, with no password.",
                 Some(_) => "It saves the password you typed. The reader never sends it back.",
             };
-            ("Save this Wi-Fi network on the reader?", format!("This {what} \"{ssid}\" on the reader at {to}. {secret}"), "Save network")
+            (
+                "Save this Wi-Fi network on the reader?",
+                format!("This {what} \"{ssid}\" on the reader at {to}. {secret}"),
+                "Save network",
+            )
         }
         WifiChange::Delete { ssid, .. } => (
             "Remove this Wi-Fi network from the reader?",
-            format!("This removes \"{ssid}\" and its password from the reader at {to}. If the reader is on this network now, it stays connected until it restarts."),
+            format!(
+                "This removes \"{ssid}\" and its password from the reader at {to}. If the reader is on this network now, it stays connected until it restarts."
+            ),
             "Remove network",
         ),
     };
-    let confirm = button(p, "confirm-wifi", label, Kind::Danger, true, |s: &mut State, _| s.wifi_change_confirmed());
+    let confirm = button(
+        p,
+        "confirm-wifi",
+        label,
+        Kind::Danger,
+        true,
+        |s: &mut State, _| s.wifi_change_confirmed(),
+    );
     sheet(p, title, body, None, confirm, |s| s.wifi_change = None)
 }
 
@@ -191,47 +437,193 @@ fn sd_card(s: &State, p: Paint) -> El {
     let stock = s.card_target == Some(Target::Stock);
     let choices = Target::ALL.map(|target| {
         let on = s.card_target == Some(target);
-        el().key(format!("target-{}", target.name())).role("radio").label(target.name()).checked(on)
-            .focusable(s.card.is_some() && s.busy.is_none()).h(28.0).px(space::S3).center().radius(radius::MD)
-            .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
-            .on_press(move |s: &mut State| if s.card.is_some() && s.busy.is_none() { s.card_target = Some(target) })
-            .child(text(target.name()).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
+        el().key(format!("target-{}", target.name()))
+            .role("radio")
+            .label(target.name())
+            .checked(on)
+            .focusable(s.card.is_some() && s.busy.is_none())
+            .h(28.0)
+            .px(space::S3)
+            .center()
+            .radius(radius::MD)
+            .fill(if on {
+                p.accent.alpha(0.16)
+            } else {
+                p.t.control_track
+            })
+            .hover(p.t.hover)
+            .on_press(move |s: &mut State| {
+                if s.card.is_some() && s.busy.is_none() {
+                    s.card_target = Some(target)
+                }
+            })
+            .child(
+                text(target.name())
+                    .font(type_::LABEL)
+                    .color(if on { p.t.text } else { p.t.text_secondary })
+                    .a11y_hidden(),
+            )
     });
-    let firmware = row().key("card-target").w_full().gap(space::S3).center_y()
-        .child(text("Firmware").w(90.0).font(type_::LABEL).color(p.t.text_secondary))
-        .child(row().role("radiogroup").label("Firmware on the reader").gap(space::S2).children(choices));
+    let firmware = row()
+        .key("card-target")
+        .w_full()
+        .gap(space::S3)
+        .center_y()
+        .child(
+            text("Firmware")
+                .w(90.0)
+                .font(type_::LABEL)
+                .color(p.t.text_secondary),
+        )
+        .child(
+            row()
+                .role("radiogroup")
+                .label("Firmware on the reader")
+                .gap(space::S2)
+                .children(choices),
+        );
     // Fonts depend on the model, and the card is often mounted with no serial port to read it.
     let models = [Model::X4, Model::X4Classic, Model::X4Pro].map(|model| {
         let on = s.card_model == Some(model);
-        el().key(format!("card-model-{}", model.name())).role("radio").label(model.name()).checked(on)
-            .focusable(s.busy.is_none()).h(28.0).px(space::S3).center().radius(radius::MD)
-            .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
-            .on_press(move |s: &mut State| if s.busy.is_none() { s.card_model = Some(model) })
-            .child(text(model.name()).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
+        el().key(format!("card-model-{}", model.name()))
+            .role("radio")
+            .label(model.name())
+            .checked(on)
+            .focusable(s.busy.is_none())
+            .h(28.0)
+            .px(space::S3)
+            .center()
+            .radius(radius::MD)
+            .fill(if on {
+                p.accent.alpha(0.16)
+            } else {
+                p.t.control_track
+            })
+            .hover(p.t.hover)
+            .on_press(move |s: &mut State| {
+                if s.busy.is_none() {
+                    s.card_model = Some(model)
+                }
+            })
+            .child(
+                text(model.name())
+                    .font(type_::LABEL)
+                    .color(if on { p.t.text } else { p.t.text_secondary })
+                    .a11y_hidden(),
+            )
     });
-    let model_row = row().key("card-model").w_full().gap(space::S3).center_y()
-        .child(text("Model").w(90.0).font(type_::LABEL).color(p.t.text_secondary))
-        .child(row().role("radiogroup").label("Reader model, for fonts").gap(space::S2).children(models));
+    let model_row = row()
+        .key("card-model")
+        .w_full()
+        .gap(space::S3)
+        .center_y()
+        .child(
+            text("Model")
+                .w(90.0)
+                .font(type_::LABEL)
+                .color(p.t.text_secondary),
+        )
+        .child(
+            row()
+                .role("radiogroup")
+                .label("Reader model, for fonts")
+                .gap(space::S2)
+                .children(models),
+        );
     let target_hint = match s.card_target {
         _ if s.card.is_none() => None,
-        None => Some(("The card has folders from both firmwares, or from neither. Choose the firmware the reader runs now.", p.t.text)),
-        Some(Target::Stock) => Some(("Stock reads .ttf/.otf fonts from fonts/, StarDict ZIPs from dictionaries/ and wallpapers from wallpaper/.", p.t.text_secondary)),
+        None => Some((
+            "The card has folders from both firmwares, or from neither. Choose the firmware the reader runs now.",
+            p.t.text,
+        )),
+        Some(Target::Stock) => Some((
+            "Stock reads .ttf/.otf fonts from fonts/, StarDict ZIPs from dictionaries/ and wallpapers from wallpaper/.",
+            p.t.text_secondary,
+        )),
         Some(Target::CrossInk) => None,
     };
-    let actions = row().key("sd-actions").gap(space::S2)
-        .child(button(p, "choose-card", "Choose SD card…", Kind::Plain, s.busy.is_none(), |s: &mut State, tx| s.choose_card(tx)))
-        .child(button(p, "add-font", "Add font…", Kind::Plain, ready, |s: &mut State, tx| { s.guided = None; s.choose_sd_source(Sd::Font, tx) }))
-        .child(button(p, "add-dictionary", "Add dictionary…", Kind::Plain, ready, |s: &mut State, tx| { s.guided = None; s.choose_sd_source(Sd::Dictionary, tx) }))
-        .child(button(p, "add-sleep", "Add sleep image…", Kind::Plain, ready, |s: &mut State, tx| { s.guided = None; s.choose_sd_source(Sd::SleepImage, tx) }));
-    let inky = row().key("sd-inky").gap(space::S2).center_y()
-        .child(button(p, "inky-catalog", "Download from Inky…", Kind::Plain, ready && !stock, |s: &mut State, _| { s.guided = None; s.open_catalog(Collection::ReaderFonts) }))
-        .child(text(if stock { "Inky's packages are CrossInk formats, not for stock" } else { "Fonts and dictionaries from CrossInk's Inky site" })
-            .font(type_::LABEL).color(p.t.text_secondary));
-    card(p, "sd", "SD card: fonts, dictionaries, sleep images").child(line)
+    let actions = row()
+        .key("sd-actions")
+        .gap(space::S2)
+        .child(button(
+            p,
+            "choose-card",
+            "Choose SD card…",
+            Kind::Plain,
+            s.busy.is_none(),
+            |s: &mut State, tx| s.choose_card(tx),
+        ))
+        .child(button(
+            p,
+            "add-font",
+            "Add font…",
+            Kind::Plain,
+            ready,
+            |s: &mut State, tx| {
+                s.guided = None;
+                s.choose_sd_source(Sd::Font, tx)
+            },
+        ))
+        .child(button(
+            p,
+            "add-dictionary",
+            "Add dictionary…",
+            Kind::Plain,
+            ready,
+            |s: &mut State, tx| {
+                s.guided = None;
+                s.choose_sd_source(Sd::Dictionary, tx)
+            },
+        ))
+        .child(button(
+            p,
+            "add-sleep",
+            "Add sleep image…",
+            Kind::Plain,
+            ready,
+            |s: &mut State, tx| {
+                s.guided = None;
+                s.choose_sd_source(Sd::SleepImage, tx)
+            },
+        ));
+    let inky = row()
+        .key("sd-inky")
+        .gap(space::S2)
+        .center_y()
+        .child(button(
+            p,
+            "inky-catalog",
+            "Download from Inky…",
+            Kind::Plain,
+            ready && !stock,
+            |s: &mut State, _| {
+                s.guided = None;
+                s.open_catalog(Collection::ReaderFonts)
+            },
+        ))
+        .child(
+            text(if stock {
+                "Inky's packages are CrossInk formats, not for stock"
+            } else {
+                "Fonts and dictionaries from CrossInk's Inky site"
+            })
+            .font(type_::LABEL)
+            .color(p.t.text_secondary),
+        );
+    card(p, "sd", "SD card: fonts, dictionaries, sleep images")
+        .child(line)
         .children(s.card.is_some().then_some(firmware))
         .children(s.card.is_some().then_some(model_row))
-        .children(target_hint.map(|(hint, color)| text(hint).key("target-hint").w_full().wrap().font(type_::LABEL).color(color)))
-        .child(actions).child(inky)
+        .children(target_hint.map(|(hint, color)| {
+            text(hint)
+                .key("target-hint")
+                .w_full()
+                .wrap()
+                .font(type_::LABEL)
+                .color(color)
+        }))
+        .child(actions)
+        .child(inky)
 }
 
 /// Inky's packages in three tabs. A click downloads to a temporary folder; the copy sheet
@@ -239,29 +631,96 @@ fn sd_card(s: &State, p: Paint) -> El {
 fn catalog_sheet(s: &State, open: &crate::Catalog, p: Paint) -> El {
     let tabs = Collection::ALL.map(|c| {
         let on = open.collection == c;
-        el().key(format!("tab-{}", c.name())).role("tab").label(c.name()).checked(on).focusable(s.busy.is_none())
-            .h(28.0).px(space::S3).center().radius(radius::MD)
-            .fill(if on { p.accent.alpha(0.16) } else { p.t.control_track }).hover(p.t.hover)
-            .on_press(move |s: &mut State| if s.busy.is_none() { s.open_catalog(c) })
-            .child(text(c.name()).font(type_::LABEL).color(if on { p.t.text } else { p.t.text_secondary }).a11y_hidden())
+        el().key(format!("tab-{}", c.name()))
+            .role("tab")
+            .label(c.name())
+            .checked(on)
+            .focusable(s.busy.is_none())
+            .h(28.0)
+            .px(space::S3)
+            .center()
+            .radius(radius::MD)
+            .fill(if on {
+                p.accent.alpha(0.16)
+            } else {
+                p.t.control_track
+            })
+            .hover(p.t.hover)
+            .on_press(move |s: &mut State| {
+                if s.busy.is_none() {
+                    s.open_catalog(c)
+                }
+            })
+            .child(
+                text(c.name())
+                    .font(type_::LABEL)
+                    .color(if on { p.t.text } else { p.t.text_secondary })
+                    .a11y_hidden(),
+            )
     });
     let rows: Vec<El> = match &open.packages {
-        None => vec![text("Loading…").key("catalog-loading").font(type_::BODY).color(p.t.text_secondary)],
-        Some(Err(why)) => vec![text(why.clone()).key("catalog-error").w_full().wrap().font(type_::BODY).color(p.danger)],
-        Some(Ok(packages)) => packages.iter().enumerate().map(|(i, pkg)| {
-            col().key(format!("pkg-{i}")).role("button").label(pkg.name().to_string()).focusable(true)
-                .w_full().padding(space::S2).gap(space::S1).radius(radius::MD).fill(p.t.control_track).hover(p.t.hover).press(p.t.press)
-                .on_press(move |s: &mut State| s.download(i))
-                .child(row().w_full().gap(space::S3)
-                    .child(text(pkg.name().to_string()).font(type_::BODY).color(p.t.text))
-                    .child(el().grow(1.0))
-                    .child(text(mib(pkg.size)).font(type_::LABEL).color(p.t.text_secondary)))
-                .children(pkg.description.clone().map(|d| text(d).w_full().wrap().font(type_::LABEL).color(p.t.text_secondary)))
-        }).collect(),
+        None => vec![
+            text("Loading…")
+                .key("catalog-loading")
+                .font(type_::BODY)
+                .color(p.t.text_secondary),
+        ],
+        Some(Err(why)) => vec![
+            text(why.clone())
+                .key("catalog-error")
+                .w_full()
+                .wrap()
+                .font(type_::BODY)
+                .color(p.danger),
+        ],
+        Some(Ok(packages)) => packages
+            .iter()
+            .enumerate()
+            .map(|(i, pkg)| {
+                col()
+                    .key(format!("pkg-{i}"))
+                    .role("button")
+                    .label(pkg.name().to_string())
+                    .focusable(true)
+                    .w_full()
+                    .padding(space::S2)
+                    .gap(space::S1)
+                    .radius(radius::MD)
+                    .fill(p.t.control_track)
+                    .hover(p.t.hover)
+                    .press(p.t.press)
+                    .on_press(move |s: &mut State| s.download(i))
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(space::S3)
+                            .child(
+                                text(pkg.name().to_string())
+                                    .font(type_::BODY)
+                                    .color(p.t.text),
+                            )
+                            .child(el().grow(1.0))
+                            .child(
+                                text(mib(pkg.size))
+                                    .font(type_::LABEL)
+                                    .color(p.t.text_secondary),
+                            ),
+                    )
+                    .children(pkg.description.clone().map(|d| {
+                        text(d)
+                            .w_full()
+                            .wrap()
+                            .font(type_::LABEL)
+                            .color(p.t.text_secondary)
+                    }))
+            })
+            .collect(),
     };
     let note = match open.collection {
         Collection::ReaderFonts => ".cpfont packs, sizes 8 to 20. They work on every model.",
-        Collection::DictionaryFonts => "Reader fonts plus IPA symbols, for pronunciations. They share the reader fonts' names, so one replaces the other. Choose it as Dictionary Font in the reader's settings.",
+        Collection::DictionaryFonts => {
+            "Reader fonts plus IPA symbols, for pronunciations. They share the reader fonts' names, so one replaces the other. Choose it as Dictionary Font in the reader's settings."
+        }
         Collection::Dictionaries => "Prepared StarDict dictionaries, ready for word lookup.",
     };
     let cancel = |s: &mut State| s.catalog = None;
@@ -282,7 +741,10 @@ fn catalog_sheet(s: &State, open: &crate::Catalog, p: Paint) -> El {
 
 fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
     use xteink_core::sdcard::Kind as Sd;
-    let card = s.card.as_ref().map_or_else(|| "no card".to_string(), |c| c.display().to_string());
+    let card = s
+        .card
+        .as_ref()
+        .map_or_else(|| "no card".to_string(), |c| c.display().to_string());
     let stock = plan.target == Target::Stock;
     let what = match (plan.kind, stock) {
         (Sd::Font, _) => "font family",
@@ -295,48 +757,119 @@ fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
     let after = match (plan.kind, stock) {
         (Sd::Font, false) => "Then choose it in Settings > Reader > Font Options > Font Family.",
         (Sd::Dictionary, false) => "Then choose it in Settings > Reader > Dictionary.",
-        (Sd::SleepImage, false) => "Then set Settings > Display > Sleep Screen > Wallpaper to Custom.",
-        (Sd::Font, true) => "Then eject the drive, exit USB mode, and choose the font in the reader's font settings.",
-        (Sd::Dictionary, true) => "Then eject the drive and exit USB mode. In the reader's dictionary settings, open Current dictionary, tap the ZIP and wait for the import. Turn on lookup there.",
-        (Sd::SleepImage, true) => "Then eject the drive, exit USB mode, open the reader's wallpapers and tap the picture to use it as the lock screen.",
+        (Sd::SleepImage, false) => {
+            "Then set Settings > Display > Sleep Screen > Wallpaper to Custom."
+        }
+        (Sd::Font, true) => {
+            "Then eject the drive, exit USB mode, and choose the font in the reader's font settings."
+        }
+        (Sd::Dictionary, true) => {
+            "Then eject the drive and exit USB mode. In the reader's dictionary settings, open Current dictionary, tap the ZIP and wait for the import. Turn on lookup there."
+        }
+        (Sd::SleepImage, true) => {
+            "Then eject the drive, exit USB mode, open the reader's wallpapers and tap the picture to use it as the lock screen."
+        }
     };
     let names: Vec<&str> = plan.files.iter().map(|(name, _)| name.as_str()).collect();
     let replaces = match (&plan.replaces, plan.kind) {
         (None, _) => String::new(),
         (Some(old), _) if !plan.owns_folder() => format!("\n\nThis replaces {old}."),
-        (Some(old), _) => format!("\n\nThis replaces {old}. Its files that the new set does not have are deleted."),
+        (Some(old), _) => format!(
+            "\n\nThis replaces {old}. Its files that the new set does not have are deleted."
+        ),
     };
     let body = format!(
         "This copies the {what} {} ({}, {}) to {}/{} on the card.\n\n{}{replaces}\n\nEach file is read back and checked. {after}",
-        plan.name, if names.len() == 1 { "1 file".to_string() } else { format!("{} files", names.len()) }, mib(plan.bytes()), card, plan.dest.display(), names.join(", ")
+        plan.name,
+        if names.len() == 1 {
+            "1 file".to_string()
+        } else {
+            format!("{} files", names.len())
+        },
+        mib(plan.bytes()),
+        card,
+        plan.dest.display(),
+        names.join(", ")
     );
-    let copy = button(p, "confirm-copy", "Copy to card", Kind::Primary, true, |s: &mut State, _| s.sd_install_confirmed());
-    sheet(p, "Copy to the reader's SD card?", body, None, copy, |s| s.sd_install = None)
+    let copy = button(
+        p,
+        "confirm-copy",
+        "Copy to card",
+        Kind::Primary,
+        true,
+        |s: &mut State, _| s.sd_install_confirmed(),
+    );
+    sheet(p, "Copy to the reader's SD card?", body, None, copy, |s| {
+        s.sd_install = None
+    })
 }
 
 fn ports_card(s: &State, p: Paint) -> El {
     let rows: Vec<El> = if s.ports.is_empty() {
-        vec![text("No USB serial ports. Connect the reader with a data cable, wake it, then Rescan.")
-            .key("no-ports").w_full().wrap().font(type_::BODY).color(p.t.text_secondary)]
+        vec![
+            text(
+                "No USB serial ports. Connect the reader with a data cable, wake it, then Rescan.",
+            )
+            .key("no-ports")
+            .w_full()
+            .wrap()
+            .font(type_::BODY)
+            .color(p.t.text_secondary),
+        ]
     } else {
-        s.ports.iter().enumerate().map(|(i, port)| port_row(p, i, port, s.selected == Some(i))).collect()
+        s.ports
+            .iter()
+            .enumerate()
+            .map(|(i, port)| port_row(p, i, port, s.selected == Some(i)))
+            .collect()
     };
     card(p, "ports", "Serial ports").children(rows)
 }
 
 fn port_row(p: Paint, index: usize, port: &Port, selected: bool) -> El {
     let product = port.usb.product.clone().unwrap_or_default();
-    let tag = if port.is_reader() { "Espressif USB-Serial/JTAG" } else { "other USB device" };
-    row().key(format!("port-{index}")).role("radio").label(port.name.clone()).checked(selected).focusable(true)
-        .w_full().px(space::S3).h(40.0).gap(space::S3).center_y().radius(radius::MD)
-        .fill(if selected { p.accent.alpha(0.16) } else { p.t.control_track })
+    let tag = if port.is_reader() {
+        "Espressif USB-Serial/JTAG"
+    } else {
+        "other USB device"
+    };
+    row()
+        .key(format!("port-{index}"))
+        .role("radio")
+        .label(port.name.clone())
+        .checked(selected)
+        .focusable(true)
+        .w_full()
+        .px(space::S3)
+        .h(40.0)
+        .gap(space::S3)
+        .center_y()
+        .radius(radius::MD)
+        .fill(if selected {
+            p.accent.alpha(0.16)
+        } else {
+            p.t.control_track
+        })
         .hover(p.t.hover)
         .on_press(move |s: &mut State| s.select(index))
         // The port name is what the user picks by, so the USB description gives up width first.
-        .child(text(port.name.clone()).font(type_::BODY.mono()).color(p.t.text))
+        .child(
+            text(port.name.clone())
+                .font(type_::BODY.mono())
+                .color(p.t.text),
+        )
         .child(el().grow(1.0))
-        .child(text(format!("{} · {tag} {product}", port.usb_id())).font(type_::LABEL).shrink().truncate()
-            .color(if port.is_reader() { p.good } else { p.t.text_secondary }))
+        .child(
+            text(format!("{} · {tag} {product}", port.usb_id()))
+                .font(type_::LABEL)
+                .shrink()
+                .truncate()
+                .color(if port.is_reader() {
+                    p.good
+                } else {
+                    p.t.text_secondary
+                }),
+        )
 }
 
 fn device_card(s: &State, p: Paint) -> El {
@@ -347,19 +880,67 @@ fn device_card(s: &State, p: Paint) -> El {
         Some(info) => device_facts(s, info, p),
     };
     // The backup's own name comes from its firmware and date; the label is for anything else.
-    let label = row().key("backup-label-row").w_full().gap(space::S3).center_y()
-        .child(text("Label").w(90.0).font(type_::LABEL).color(p.t.text_secondary))
-        .child(text_input(&s.backup_label, type_::BODY).key("backup-label").label("Backup label (optional)").single_line()
-            .placeholder("Optional, such as before the RC-3 test", p.t.text_secondary).color(p.t.text)
-            .grow(1.0).h(28.0).px(space::S2).radius(radius::MD).fill(p.t.control_track)
-            .on_edit(|s: &mut State| &mut s.backup_label));
+    let label = row()
+        .key("backup-label-row")
+        .w_full()
+        .gap(space::S3)
+        .center_y()
+        .child(
+            text("Label")
+                .w(90.0)
+                .font(type_::LABEL)
+                .color(p.t.text_secondary),
+        )
+        .child(
+            text_input(&s.backup_label, type_::BODY)
+                .key("backup-label")
+                .label("Backup label (optional)")
+                .single_line()
+                .placeholder("Optional, such as before the RC-3 test", p.t.text_secondary)
+                .color(p.t.text)
+                .grow(1.0)
+                .h(28.0)
+                .px(space::S2)
+                .radius(radius::MD)
+                .fill(p.t.control_track)
+                .on_edit(|s: &mut State| &mut s.backup_label),
+        );
     // Firmware installs are in the Firmware card; the restore stays with the backup it reads.
     // The list needs no port, so the user can look at the backups before connecting.
-    let actions = row().key("device-actions").gap(space::S2)
-        .child(button(p, "read-info", "Read chip info", Kind::Plain, ready, |s: &mut State, _| s.read_info()))
-        .child(button(p, "backup", "Back up full flash", Kind::Primary, ready, |s: &mut State, _| { s.guided = None; s.back_up() }))
-        .child(button(p, "restore", "Restore from backup…", Kind::Plain, s.busy.is_none(), |s: &mut State, _| s.open_backups()));
-    card(p, "device", "Device").children(body).child(label).child(actions)
+    let actions = row()
+        .key("device-actions")
+        .gap(space::S2)
+        .child(button(
+            p,
+            "read-info",
+            "Read chip info",
+            Kind::Plain,
+            ready,
+            |s: &mut State, _| s.read_info(),
+        ))
+        .child(button(
+            p,
+            "backup",
+            "Back up full flash",
+            Kind::Primary,
+            ready,
+            |s: &mut State, _| {
+                s.guided = None;
+                s.back_up()
+            },
+        ))
+        .child(button(
+            p,
+            "restore",
+            "Restore from backup…",
+            Kind::Plain,
+            s.busy.is_none(),
+            |s: &mut State, _| s.open_backups(),
+        ));
+    card(p, "device", "Device")
+        .children(body)
+        .child(label)
+        .child(actions)
 }
 
 /// Pick a firmware and channel, see its version, then download and install it. Every install
@@ -369,58 +950,141 @@ fn firmware_card(s: &State, p: Paint) -> El {
     let idle = s.busy.is_none();
     let blocker = install_blocker(s);
     let ready = idle && blocker.is_none();
-    let models = [Model::X4, Model::X4Classic, Model::X4Pro]
-        .map(|model| chip(p, format!("fw-model-{}", model.name()), model.name(), s.model == Some(model), move |s: &mut State| s.choose_model(model)));
-    let choices = Choice::ALL.map(|choice| {
-        chip(p, format!("fw-{}", choice.name()), choice.name(), s.pick == choice, move |s: &mut State| {
-            if s.busy.is_none() && s.pick != choice {
-                s.pick = choice;
-                s.found = None;
-            }
-        })
+    let models = [Model::X4, Model::X4Classic, Model::X4Pro].map(|model| {
+        chip(
+            p,
+            format!("fw-model-{}", model.name()),
+            model.name(),
+            s.model == Some(model),
+            move |s: &mut State| s.choose_model(model),
+        )
     });
-    let channels = [(Channel::Stable, "Stable"), (Channel::Beta, "Beta (RC, pre-release)")].map(|(channel, label)| {
-        chip(p, format!("channel-{label}"), label, s.channel == channel, move |s: &mut State| {
-            if s.busy.is_none() && s.channel != channel {
-                s.channel = channel;
-                s.found = None;
-            }
-        })
+    let choices = Choice::ALL.map(|choice| {
+        chip(
+            p,
+            format!("fw-{}", choice.name()),
+            choice.name(),
+            s.pick == choice,
+            move |s: &mut State| {
+                if s.busy.is_none() && s.pick != choice {
+                    s.pick = choice;
+                    s.found = None;
+                }
+            },
+        )
+    });
+    let channels = [
+        (Channel::Stable, "Stable"),
+        (Channel::Beta, "Beta (RC, pre-release)"),
+    ]
+    .map(|(channel, label)| {
+        chip(
+            p,
+            format!("channel-{label}"),
+            label,
+            s.channel == channel,
+            move |s: &mut State| {
+                if s.busy.is_none() && s.channel != channel {
+                    s.channel = channel;
+                    s.found = None;
+                }
+            },
+        )
     });
     let channel_row = if s.pick == Choice::Stock {
-        text("XTEINK publishes one stock image per model.").font(type_::BODY).color(p.t.text_secondary)
+        text("XTEINK publishes one stock image per model.")
+            .font(type_::BODY)
+            .color(p.t.text_secondary)
     } else {
-        row().role("radiogroup").label("Channel").gap(space::S2).children(channels)
+        row()
+            .role("radiogroup")
+            .label("Channel")
+            .gap(space::S2)
+            .children(channels)
     };
     // A GitHub release holds files for every model, so it stays when the model changes and
     // the install picks the model's file. A stock image is for one model only.
-    let found = s.found.as_ref().filter(|(model, found)| matches!(found, Found::Github(_)) || *model == s.model);
+    let found = s
+        .found
+        .as_ref()
+        .filter(|(model, found)| matches!(found, Found::Github(_)) || *model == s.model);
     let file_known = found.is_some_and(|(model, _)| model.is_some() && *model == s.model);
     let found = found.map(|(_, found)| found);
     let stock_needs_model = s.pick == Choice::Stock && s.model.is_none();
     let line = match found {
-        None if stock_needs_model => "XTEINK stock has one image per model: choose the model to check it.".to_string(),
+        None if stock_needs_model => {
+            "XTEINK stock has one image per model: choose the model to check it.".to_string()
+        }
         None => "Click Check latest to see the newest version. It needs no reader.".to_string(),
-        Some(Found::Stock(release)) => format!("XTEINK stock {} for the {}.", release.version, s.model.map_or("chosen model", Model::name)),
+        Some(Found::Stock(release)) => format!(
+            "XTEINK stock {} for the {}.",
+            release.version,
+            s.model.map_or("chosen model", Model::name)
+        ),
         Some(Found::Github(release)) => {
-            let kind = if release.prerelease { "pre-release" } else if s.channel == Channel::Beta { "stable; no newer beta" } else { "stable" };
+            let kind = if release.prerelease {
+                "pre-release"
+            } else if s.channel == Channel::Beta {
+                "stable; no newer beta"
+            } else {
+                "stable"
+            };
             let file = match &release.file {
                 Some(f) if file_known => format!("File: {}", f.name),
                 _ => "The file for your model is picked when you install".to_string(),
             };
-            format!("{} {} ({kind}), released {}. {file}.", s.pick.name(), release.version, release.date)
+            format!(
+                "{} {} ({kind}), released {}. {file}.",
+                s.pick.name(),
+                release.version,
+                release.date
+            )
         }
     };
     let no_backup = s.safety() == Safety::NoBackup;
     // Offered until a verified backup is known; the write looks for one when it connects.
     let offer_skip = !no_backup && !matches!(s.guard, Some(Ok(_)));
-    let actions = row().key("firmware-actions").gap(space::S2)
-        .child(button(p, "check-firmware", "Check latest", Kind::Plain, idle && !stock_needs_model, |s: &mut State, _| s.check_firmware()))
-        .child(button(p, "install-found", "Download and install…", Kind::Primary, ready && found.is_some(), |s: &mut State, _| s.install_found()))
-        .child(button(p, "install", "Install from file…", Kind::Plain, ready, |s: &mut State, tx| { s.guided = None; s.choose_firmware(tx) }));
+    let actions = row()
+        .key("firmware-actions")
+        .gap(space::S2)
+        .child(button(
+            p,
+            "check-firmware",
+            "Check latest",
+            Kind::Plain,
+            idle && !stock_needs_model,
+            |s: &mut State, _| s.check_firmware(),
+        ))
+        .child(button(
+            p,
+            "install-found",
+            "Download and install…",
+            Kind::Primary,
+            ready && found.is_some(),
+            |s: &mut State, _| s.install_found(),
+        ))
+        .child(button(
+            p,
+            "install",
+            "Install from file…",
+            Kind::Plain,
+            ready,
+            |s: &mut State, tx| {
+                s.guided = None;
+                s.choose_firmware(tx)
+            },
+        ));
     // On its own row, away from the install buttons, as it removes the way back.
-    let skip = offer_skip.then(|| row().key("skip-actions").child(
-        button(p, "skip-backup", "Install without backup…", Kind::Danger, idle, |s: &mut State, _| s.confirm_no_backup = true)));
+    let skip = offer_skip.then(|| {
+        row().key("skip-actions").child(button(
+            p,
+            "skip-backup",
+            "Install without backup…",
+            Kind::Danger,
+            idle,
+            |s: &mut State, _| s.confirm_no_backup = true,
+        ))
+    });
     let step = match (blocker, &s.guard) {
         (Some(why), _) => Some((why.to_string(), p.accent)),
         _ if no_backup => Some(("No backup: you chose to install without one, so there is no way back.".to_string(), p.danger)),
@@ -431,11 +1095,48 @@ fn firmware_card(s: &State, p: Paint) -> El {
         (None, _) => None,
     };
     card(p, "firmware", "Firmware")
-        .child(labeled(p, "fw-choice", "Firmware", row().role("radiogroup").label("Firmware").gap(space::S2).children(choices)))
+        .child(labeled(
+            p,
+            "fw-choice",
+            "Firmware",
+            row()
+                .role("radiogroup")
+                .label("Firmware")
+                .gap(space::S2)
+                .children(choices),
+        ))
         .child(labeled(p, "fw-channel", "Channel", channel_row))
-        .child(labeled(p, "fw-model", "Model", row().role("radiogroup").label("Model").gap(space::S2).children(models)))
-        .child(text(line).key("fw-release").w_full().wrap().font(type_::BODY).color(if found.is_some() { p.t.text } else { p.t.text_secondary }).selectable(true))
-        .children(step.map(|(line, color)| text(line).key("fw-blocker").w_full().wrap().font(type_::BODY).color(color)))
+        .child(labeled(
+            p,
+            "fw-model",
+            "Model",
+            row()
+                .role("radiogroup")
+                .label("Model")
+                .gap(space::S2)
+                .children(models),
+        ))
+        .child(
+            text(line)
+                .key("fw-release")
+                .w_full()
+                .wrap()
+                .font(type_::BODY)
+                .color(if found.is_some() {
+                    p.t.text
+                } else {
+                    p.t.text_secondary
+                })
+                .selectable(true),
+        )
+        .children(step.map(|(line, color)| {
+            text(line)
+                .key("fw-blocker")
+                .w_full()
+                .wrap()
+                .font(type_::BODY)
+                .color(color)
+        }))
         .child(actions)
         .children(skip)
 }
@@ -443,11 +1144,22 @@ fn firmware_card(s: &State, p: Paint) -> El {
 /// The one step the user must take before the Firmware card can install, or `None` when it
 /// can. Chip info is not one: the write reads the chip and refuses a chip or model mismatch.
 fn install_blocker(s: &State) -> Option<String> {
-    let chip_rules_out = s.device.as_ref().zip(s.model).filter(|(info, model)| !info.models().contains(model));
+    let chip_rules_out = s
+        .device
+        .as_ref()
+        .zip(s.model)
+        .filter(|(info, model)| !info.models().contains(model));
     if s.model.is_none() {
-        Some("To install: choose the model above. It is on the label on the back of the reader.".into())
+        Some(
+            "To install: choose the model above. It is on the label on the back of the reader."
+                .into(),
+        )
     } else if let Some((info, model)) = chip_rules_out {
-        Some(format!("The connected chip is an {}, so it is not an {}. Choose the model on its label.", info.chip, model.name()))
+        Some(format!(
+            "The connected chip is an {}, so it is not an {}. Choose the model on its label.",
+            info.chip,
+            model.name()
+        ))
     } else if s.port().is_none() {
         Some("To install: connect the reader with a USB-C data cable and wake it, so it shows under Serial ports.".into())
     } else {
@@ -462,24 +1174,62 @@ fn no_backup_sheet(p: Paint) -> El {
 • There is no way back. This app cannot put back the firmware, settings or data that are on the reader now.\n\
 • If the new firmware does not start, you must find a working image for this exact model yourself.\n\
 • A table replacement or a full flash erases settings and data for good.\n\n\
-A backup takes about 2 minutes. Cancel and click Back up full flash unless you are sure. This choice applies to every reader until the app quits. A verified backup that the app finds is still used."
+A backup takes about 2 minutes. Cancel and click Back up full flash unless you are sure. This choice applies to every reader until the app quits. A verified backup that the app finds is still used.",
     );
-    let confirm = button(p, "confirm-no-backup", "Install without backup", Kind::Danger, true, |s: &mut State, _| s.no_backup_confirmed());
-    sheet(p, "Install without a backup?", body, None, confirm, |s| s.confirm_no_backup = false)
+    let confirm = button(
+        p,
+        "confirm-no-backup",
+        "Install without backup",
+        Kind::Danger,
+        true,
+        |s: &mut State, _| s.no_backup_confirmed(),
+    );
+    sheet(p, "Install without a backup?", body, None, confirm, |s| {
+        s.confirm_no_backup = false
+    })
 }
 
 fn labeled(p: Paint, key: &'static str, label: &'static str, value: El) -> El {
-    row().key(key).w_full().gap(space::S3).center_y()
-        .child(text(label).w(90.0).font(type_::LABEL).color(p.t.text_secondary))
+    row()
+        .key(key)
+        .w_full()
+        .gap(space::S3)
+        .center_y()
+        .child(
+            text(label)
+                .w(90.0)
+                .font(type_::LABEL)
+                .color(p.t.text_secondary),
+        )
         .child(value)
 }
 
 /// One choice of a radio group. The chosen one is filled and ticked; the others have an
 /// outline and full-strength text, so they do not look disabled.
-fn chip(p: Paint, key: String, label: &'static str, on: bool, pick: impl Fn(&mut State) + 'static) -> El {
-    let (fill, ink, shown) = if on { (p.accent, Color::WHITE, format!("✓ {label}")) } else { (p.t.control_track, p.t.text, label.to_string()) };
-    el().key(key).role("radio").label(label).checked(on).focusable(true).h(28.0).px(space::S3).center().radius(radius::MD)
-        .fill(fill).border(1.0, if on { p.accent } else { p.accent.alpha(0.5) }).hover(if on { fill.alpha(0.85) } else { p.t.hover })
+fn chip(
+    p: Paint,
+    key: String,
+    label: &'static str,
+    on: bool,
+    pick: impl Fn(&mut State) + 'static,
+) -> El {
+    let (fill, ink, shown) = if on {
+        (p.accent, Color::WHITE, format!("✓ {label}"))
+    } else {
+        (p.t.control_track, p.t.text, label.to_string())
+    };
+    el().key(key)
+        .role("radio")
+        .label(label)
+        .checked(on)
+        .focusable(true)
+        .h(28.0)
+        .px(space::S3)
+        .center()
+        .radius(radius::MD)
+        .fill(fill)
+        .border(1.0, if on { p.accent } else { p.accent.alpha(0.5) })
+        .hover(if on { fill.alpha(0.85) } else { p.t.hover })
         .on_press(pick)
         .child(text(shown).font(type_::LABEL).color(ink).a11y_hidden())
 }
@@ -495,7 +1245,10 @@ fn device_facts(s: &State, info: &DeviceInfo, p: Paint) -> Vec<El> {
     let guard = match &s.guard {
         Some(Ok(title)) => (format!("Flashing allowed: verified backup {title}"), p.good),
         Some(Err(why)) => (format!("Flashing blocked: {why}"), p.danger),
-        None => ("Flashing guard not checked yet.".to_string(), p.t.text_secondary),
+        None => (
+            "Flashing guard not checked yet.".to_string(),
+            p.t.text_secondary,
+        ),
     };
     vec![
         fact(p, "chip", "Chip", &chip),
@@ -503,25 +1256,58 @@ fn device_facts(s: &State, info: &DeviceInfo, p: Paint) -> Vec<El> {
         fact(p, "flash", "Flash size", &mib(info.flash_size.into())),
         fact(p, "features", "Features", &info.features.join(", ")),
         model_picker(s, info, p),
-        text(model.0).key("model-hint").w_full().wrap().font(type_::BODY).color(model.1),
-        text(guard.0).key("guard").w_full().wrap().font(type_::BODY).color(guard.1),
+        text(model.0)
+            .key("model-hint")
+            .w_full()
+            .wrap()
+            .font(type_::BODY)
+            .color(model.1),
+        text(guard.0)
+            .key("guard")
+            .w_full()
+            .wrap()
+            .font(type_::BODY)
+            .color(guard.1),
     ]
 }
 
 /// One radio button per model this chip can be; only the ESP32-S3 offers a choice.
 fn model_picker(s: &State, info: &DeviceInfo, p: Paint) -> El {
     let choices = info.models().iter().map(|&model| {
-        chip(p, format!("model-{}", model.name()), model.name(), s.model == Some(model), move |s: &mut State| s.choose_model(model))
+        chip(
+            p,
+            format!("model-{}", model.name()),
+            model.name(),
+            s.model == Some(model),
+            move |s: &mut State| s.choose_model(model),
+        )
     });
-    row().key("model").w_full().gap(space::S3).center_y()
-        .child(text("Model").w(90.0).font(type_::LABEL).color(p.t.text_secondary))
-        .child(row().role("radiogroup").label("Model").gap(space::S2).children(choices))
+    row()
+        .key("model")
+        .w_full()
+        .gap(space::S3)
+        .center_y()
+        .child(
+            text("Model")
+                .w(90.0)
+                .font(type_::LABEL)
+                .color(p.t.text_secondary),
+        )
+        .child(
+            row()
+                .role("radiogroup")
+                .label("Model")
+                .gap(space::S2)
+                .children(choices),
+        )
 }
 
 fn status(s: &State, p: Paint) -> Option<El> {
     if let Some(busy) = &s.busy {
         let (line, fraction) = match busy.progress {
-            Some(pr) if pr.step == Step::Verifying => (format!("{}: Verifying on device", busy.what), 1.0),
+            Some(pr) if pr.step == Step::Verifying => {
+                (format!("{}: Verifying on device", busy.what), 1.0)
+            }
             Some(pr) => {
                 let step = match pr.step {
                     Step::Reading => "Reading",
@@ -529,25 +1315,63 @@ fn status(s: &State, p: Paint) -> Option<El> {
                     Step::Downloading => "Downloading",
                     Step::Unpacking => "Checking and unpacking",
                 };
-                let fraction = if pr.total == 0 { 1.0 } else { pr.done as f32 / pr.total as f32 };
+                let fraction = if pr.total == 0 {
+                    1.0
+                } else {
+                    pr.done as f32 / pr.total as f32
+                };
                 let percent = (fraction * 100.0).floor();
-                (format!("{}: {step} {} of {} ({percent}%)", busy.what, mib(pr.done), mib(pr.total)), fraction)
+                (
+                    format!(
+                        "{}: {step} {} of {} ({percent}%)",
+                        busy.what,
+                        mib(pr.done),
+                        mib(pr.total)
+                    ),
+                    fraction,
+                )
             }
             None => (format!("{}: starting…", busy.what), 0.0),
         };
-        let bar = el().key("bar-track").w_full().h(6.0).radius(3.0).fill(p.t.control_track)
-            .child(el().key("bar").w_frac(fraction).h(6.0).radius(3.0).fill(p.accent));
-        return Some(col().key("busy").role("status").w_full().gap(space::S2)
-            .child(text(line).font(type_::BODY).color(p.t.text))
-            .child(bar)
-            .children((!busy.hint.is_empty()).then(|| text(busy.hint).font(type_::LABEL).color(p.t.text_secondary))));
+        let bar = el()
+            .key("bar-track")
+            .w_full()
+            .h(6.0)
+            .radius(3.0)
+            .fill(p.t.control_track)
+            .child(
+                el().key("bar")
+                    .w_frac(fraction)
+                    .h(6.0)
+                    .radius(3.0)
+                    .fill(p.accent),
+            );
+        return Some(
+            col()
+                .key("busy")
+                .role("status")
+                .w_full()
+                .gap(space::S2)
+                .child(text(line).font(type_::BODY).color(p.t.text))
+                .child(bar)
+                .children(
+                    (!busy.hint.is_empty())
+                        .then(|| text(busy.hint).font(type_::LABEL).color(p.t.text_secondary)),
+                ),
+        );
     }
     s.notice.as_ref().map(|notice| {
         let (line, color) = match notice {
             Notice::Ok(line) => (line, p.good),
             Notice::Error(line) => (line, p.danger),
         };
-        text(line.clone()).key("notice").role("status").w_full().wrap().font(type_::BODY).color(color)
+        text(line.clone())
+            .key("notice")
+            .role("status")
+            .w_full()
+            .wrap()
+            .font(type_::BODY)
+            .color(color)
     })
 }
 
@@ -570,39 +1394,140 @@ fn backups_sheet(s: &State, list: Option<&[Backup]>, p: Paint) -> El {
     };
     let scope = match &s.device {
         Some(info) => format!("Backups of the reader {}, newest first.", info.mac),
-        None => "All backups, newest first. Read chip info first to see only this reader's.".to_string(),
+        None => {
+            "All backups, newest first. Read chip info first to see only this reader's.".to_string()
+        }
     };
     let close = |s: &mut State| s.backups = None;
-    el().key("backdrop").absolute(0.0, 0.0).w_full().h_full().center().fill(Color::BLACK.alpha(0.4))
-        .child(col().key("backups").role("dialog").label("Backups").modal(true, close)
-            .w(480.0).h(560.0).padding(space::S6).gap(space::S3).fill(p.t.card).radius(radius::LG).border(1.0, p.t.card_border)
-            .child(text("Restore from backup").font(type_::TITLE).color(p.t.text))
-            .child(text(scope).w_full().wrap().font(type_::BODY).color(p.t.text_secondary))
-            .child(col().key("backup-list").w_full().grow(1.0).gap(space::S2).scroll(ScrollSpec::default()).children(rows))
-            .child(text("Choose a backup. The next sheet asks before anything is erased.").w_full().wrap().font(type_::LABEL).color(p.t.text_secondary))
-            .child(row().w_full().gap(space::S2)
-                .child(button(p, "backups-file", "Choose file…", Kind::Plain, true, |s: &mut State, tx| s.choose_restore(tx)))
-                .child(el().grow(1.0))
-                .child(el().key("backups-close").role("button").label("Close").focusable(true).h(30.0).px(space::S3).center()
-                    .radius(radius::MD).fill(p.t.control_track).hover(p.t.hover).press(p.t.press).on_press(close)
-                    .child(text("Close").font(type_::LABEL).color(p.t.text).a11y_hidden()))))
+    el().key("backdrop")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(Color::BLACK.alpha(0.4))
+        .child(
+            col()
+                .key("backups")
+                .role("dialog")
+                .label("Backups")
+                .modal(true, close)
+                .w(480.0)
+                .h(560.0)
+                .padding(space::S6)
+                .gap(space::S3)
+                .fill(p.t.card)
+                .radius(radius::LG)
+                .border(1.0, p.t.card_border)
+                .child(
+                    text("Restore from backup")
+                        .font(type_::TITLE)
+                        .color(p.t.text),
+                )
+                .child(
+                    text(scope)
+                        .w_full()
+                        .wrap()
+                        .font(type_::BODY)
+                        .color(p.t.text_secondary),
+                )
+                .child(
+                    col()
+                        .key("backup-list")
+                        .w_full()
+                        .grow(1.0)
+                        .gap(space::S2)
+                        .scroll(ScrollSpec::default())
+                        .children(rows),
+                )
+                .child(
+                    text("Choose a backup. The next sheet asks before anything is erased.")
+                        .w_full()
+                        .wrap()
+                        .font(type_::LABEL)
+                        .color(p.t.text_secondary),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(space::S2)
+                        .child(button(
+                            p,
+                            "backups-file",
+                            "Choose file…",
+                            Kind::Plain,
+                            true,
+                            |s: &mut State, tx| s.choose_restore(tx),
+                        ))
+                        .child(el().grow(1.0))
+                        .child(
+                            el().key("backups-close")
+                                .role("button")
+                                .label("Close")
+                                .focusable(true)
+                                .h(30.0)
+                                .px(space::S3)
+                                .center()
+                                .radius(radius::MD)
+                                .fill(p.t.control_track)
+                                .hover(p.t.hover)
+                                .press(p.t.press)
+                                .on_press(close)
+                                .child(
+                                    text("Close")
+                                        .font(type_::LABEL)
+                                        .color(p.t.text)
+                                        .a11y_hidden(),
+                                ),
+                        ),
+                ),
+        )
 }
 
 fn confirm_sheet(s: &State, chosen: &Backup, p: Paint) -> El {
     let m = &chosen.manifest;
-    let port = s.port().map_or("no port selected", |port| port.name.as_str());
-    let connected = s.device.as_ref().map_or("not read yet; checked before writing", |info| info.mac.as_str());
-    let refusal = s.device.as_ref().and_then(|info| xteink_core::backup::check_restore_target(m, info).err()).map(|e| e.to_string());
+    let port = s
+        .port()
+        .map_or("no port selected", |port| port.name.as_str());
+    let connected = s
+        .device
+        .as_ref()
+        .map_or("not read yet; checked before writing", |info| {
+            info.mac.as_str()
+        });
+    let refusal = s
+        .device
+        .as_ref()
+        .and_then(|info| xteink_core::backup::check_restore_target(m, info).err())
+        .map(|e| e.to_string());
     let body = format!(
         "This erases all {} of flash on {port} and writes this backup back:\n\n{}\nFile: {}\n\nBackup from device {}.\nConnected device: {connected}.\n\nThe app checks the image SHA-256 and the device MAC before writing, and the device MD5 after.",
-        mib(m.flash_size.into()), m.title(), m.image, m.mac
+        mib(m.flash_size.into()),
+        m.title(),
+        m.image,
+        m.mac
     );
-    let erase = button(p, "confirm-erase", "Erase and restore", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.restore_confirmed());
-    sheet(p, "Erase and restore the reader?", body, refusal, erase, |s| s.confirm = None)
+    let erase = button(
+        p,
+        "confirm-erase",
+        "Erase and restore",
+        Kind::Danger,
+        s.port().is_some(),
+        |s: &mut State, _| s.restore_confirmed(),
+    );
+    sheet(
+        p,
+        "Erase and restore the reader?",
+        body,
+        refusal,
+        erase,
+        |s| s.confirm = None,
+    )
 }
 
 fn install_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
-    let port = s.port().map_or("no port selected", |port| port.name.as_str());
+    let port = s
+        .port()
+        .map_or("no port selected", |port| port.name.as_str());
     let backup = backup_line(s);
     let stock = if chosen.full_image.is_some() {
         "\n\nThis is XTEINK's stock firmware from XTEINK's server. The app installs only its app; the bootloader, partition table and your data stay as they are."
@@ -611,30 +1536,58 @@ fn install_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
     };
     let body = format!(
         "This writes {} ({}) into the app slot that is not running on {port}, then makes the reader boot it. The firmware running now stays in the other slot.{stock}\n\nImage built for: {}, {}. SHA-256 {}…\nReader: {}.\nVerified backup: {backup}.\n\nThe app checks the backup, chip, model and partition table again before writing, and the device MD5 after.",
-        chosen.name, mib(chosen.image.len() as u64), chosen.chip, chosen.model.map_or("model not named", Model::name),
-        &chosen.sha256[..16], s.model.map_or("model not chosen", Model::name)
+        chosen.name,
+        mib(chosen.image.len() as u64),
+        chosen.chip,
+        chosen.model.map_or("model not named", Model::name),
+        &chosen.sha256[..16],
+        s.model.map_or("model not chosen", Model::name)
     );
     // Chip info is checked here when known; the write checks it in any case.
     let refusal = match (&s.device, s.model) {
         (_, None) => Some("Choose the reader's model first.".to_string()),
-        (Some(info), Some(model)) => xteink_core::firmware::check_install(chosen, info, model).err().map(|e| e.to_string()),
+        (Some(info), Some(model)) => xteink_core::firmware::check_install(chosen, info, model)
+            .err()
+            .map(|e| e.to_string()),
         (None, Some(_)) => None,
     };
-    let install = button(p, "confirm-install", "Install firmware", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.install_confirmed());
-    sheet(p, "Install firmware on the reader?", body, refusal, install, |s| s.install = None)
+    let install = button(
+        p,
+        "confirm-install",
+        "Install firmware",
+        Kind::Danger,
+        s.port().is_some(),
+        |s: &mut State, _| s.install_confirmed(),
+    );
+    sheet(
+        p,
+        "Install firmware on the reader?",
+        body,
+        refusal,
+        install,
+        |s| s.install = None,
+    )
 }
 
 /// The stock image needs another partition table than the reader has. Restoring the reader's
 /// own stock backup is offered first; replacing the table leads to a second, separate sheet.
 fn mismatch_sheet(chosen: &Firmware, mismatch: &xteink_core::stock::Mismatch, p: Paint) -> El {
-    let changes: Vec<String> = mismatch.change.changes.iter().map(|c| format!("• {c}")).collect();
+    let changes: Vec<String> = mismatch
+        .change
+        .changes
+        .iter()
+        .map(|c| format!("• {c}"))
+        .collect();
     let restore = match &mismatch.stock_backup {
         Some(backup) => format!(
             "Recommended: restore {} ({}). It is the oldest verified backup of this reader that does not boot CrossInk, so it should hold its stock firmware, table and settings as they were then. Check its date before you confirm.",
             backup.manifest.title(),
             backup.manifest.image
         ),
-        None => "No verified backup of this reader boots stock firmware, so a restore is not offered.".to_string(),
+        None => {
+            "No verified backup of this reader boots stock firmware, so a restore is not offered."
+                .to_string()
+        }
     };
     let replace = match &mismatch.change.blocked {
         Some(why) => format!("The new table cannot be installed: {why}"),
@@ -648,87 +1601,243 @@ fn mismatch_sheet(chosen: &Firmware, mismatch: &xteink_core::stock::Mismatch, p:
     );
     let mut choices = row().key("mismatch-actions").gap(space::S2);
     if let Some(backup) = mismatch.stock_backup.clone() {
-        choices = choices.child(el().key("mismatch-restore").role("button").label("Restore…").focusable(true).h(30.0).px(space::S3)
-            .center().radius(radius::MD).fill(p.accent).hover(p.accent.alpha(0.85)).press(p.t.press)
-            .on_press(move |s: &mut State| {
-                s.stock_mismatch = None;
-                s.confirm = Some(backup.clone());
-            })
-            .child(text("Restore…").font(type_::LABEL).color(Color::WHITE).a11y_hidden()));
+        choices = choices.child(
+            el().key("mismatch-restore")
+                .role("button")
+                .label("Restore…")
+                .focusable(true)
+                .h(30.0)
+                .px(space::S3)
+                .center()
+                .radius(radius::MD)
+                .fill(p.accent)
+                .hover(p.accent.alpha(0.85))
+                .press(p.t.press)
+                .on_press(move |s: &mut State| {
+                    s.stock_mismatch = None;
+                    s.confirm = Some(backup.clone());
+                })
+                .child(
+                    text("Restore…")
+                        .font(type_::LABEL)
+                        .color(Color::WHITE)
+                        .a11y_hidden(),
+                ),
+        );
     }
     let can_replace = mismatch.change.blocked.is_none();
     choices = choices
-        .child(button(p, "mismatch-replace", "New table…", Kind::Plain, can_replace, |s: &mut State, _| {
-            s.repartition = s.stock_mismatch.take().map(|(chosen, _)| chosen);
-        }))
-        .child(button(p, "mismatch-full", "Full flash…", Kind::Plain, true, |s: &mut State, _| {
-            s.full_flash = s.stock_mismatch.take().map(|(chosen, _)| chosen);
-        }));
-    sheet(p, "The reader's partition table differs", body, None, choices, |s| s.stock_mismatch = None)
+        .child(button(
+            p,
+            "mismatch-replace",
+            "New table…",
+            Kind::Plain,
+            can_replace,
+            |s: &mut State, _| {
+                s.repartition = s.stock_mismatch.take().map(|(chosen, _)| chosen);
+            },
+        ))
+        .child(button(
+            p,
+            "mismatch-full",
+            "Full flash…",
+            Kind::Plain,
+            true,
+            |s: &mut State, _| {
+                s.full_flash = s.stock_mismatch.take().map(|(chosen, _)| chosen);
+            },
+        ));
+    sheet(
+        p,
+        "The reader's partition table differs",
+        body,
+        None,
+        choices,
+        |s| s.stock_mismatch = None,
+    )
 }
 
 /// The second, separate confirmation for a stock install that writes outside the app slot.
 fn repartition_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
-    let port = s.port().map_or("no port selected", |port| port.name.as_str());
+    let port = s
+        .port()
+        .map_or("no port selected", |port| port.name.as_str());
     let backup = backup_line(s);
     let body = format!(
         "This installs {} on {port} and writes outside the app slot:\n\n• It replaces the partition table at 0x8000 with XTEINK's new one, which changes spiffs to littlefs.\n• It erases the changed data partition. Stock settings and files stored there are lost.\n• It writes the app into the slot that is not running, then a new boot entry.\n\nThe bootloader and the running app slot stay as they are. If the write stops after the table and before the boot entry, the reader may not start, and you need to recover it from download mode by restoring your backup with this app.\n\nBefore writing, the app checks that your newest verified backup ({backup}) holds the firmware now on the reader. If it does not, the app stops and asks you to back up again.",
         chosen.name
     );
-    let refusal = s.model.is_none().then(|| "Choose the reader's model first.".to_string());
-    let confirm = button(p, "confirm-repartition", "Erase data and install", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.repartition_confirmed());
-    sheet(p, "Replace the partition table and erase data?", body, refusal, confirm, |s| s.repartition = None)
+    let refusal = s
+        .model
+        .is_none()
+        .then(|| "Choose the reader's model first.".to_string());
+    let confirm = button(
+        p,
+        "confirm-repartition",
+        "Erase data and install",
+        Kind::Danger,
+        s.port().is_some(),
+        |s: &mut State, _| s.repartition_confirmed(),
+    );
+    sheet(
+        p,
+        "Replace the partition table and erase data?",
+        body,
+        refusal,
+        confirm,
+        |s| s.repartition = None,
+    )
 }
 
 /// The separate confirmation for writing XTEINK's whole image over the whole flash.
 fn full_flash_sheet(s: &State, chosen: &Firmware, p: Paint) -> El {
-    let port = s.port().map_or("no port selected", |port| port.name.as_str());
+    let port = s
+        .port()
+        .map_or("no port selected", |port| port.name.as_str());
     let backup = backup_line(s);
     let body = format!(
         "This erases the whole flash on {port} and writes {} from address 0, as XTEINK's web flasher does:\n\n• XTEINK's bootloader and partition table replace the reader's own.\n• Both app slots are overwritten, so CrossInk is gone until you restore.\n• Settings and Wi-Fi networks on the reader are erased. The SD card is not touched.\n\nThe reader then starts stock firmware as from the factory, and it can update itself over Wi-Fi to XTEINK's newest release. If the write stops, the reader may not start. The chip's download mode is in its ROM, not in flash, so it usually still works then, and you can restore your backup with this app.\n\nBefore writing, the app checks that your newest verified backup ({backup}) holds the firmware now on the reader, and after writing it compares the whole flash with a device MD5.",
         chosen.name
     );
-    let refusal = s.model.is_none().then(|| "Choose the reader's model first.".to_string());
-    let confirm = button(p, "confirm-full-flash", "Erase all and flash", Kind::Danger, s.port().is_some(), |s: &mut State, _| s.full_flash_confirmed());
-    sheet(p, "Erase the whole flash and write XTEINK's image?", body, refusal, confirm, |s| s.full_flash = None)
+    let refusal = s
+        .model
+        .is_none()
+        .then(|| "Choose the reader's model first.".to_string());
+    let confirm = button(
+        p,
+        "confirm-full-flash",
+        "Erase all and flash",
+        Kind::Danger,
+        s.port().is_some(),
+        |s: &mut State, _| s.full_flash_confirmed(),
+    );
+    sheet(
+        p,
+        "Erase the whole flash and write XTEINK's image?",
+        body,
+        refusal,
+        confirm,
+        |s| s.full_flash = None,
+    )
 }
 
 /// The backup that a sheet names: the verified one, or the user's choice to go without.
 fn backup_line(s: &State) -> &str {
     match (&s.guard, s.safety()) {
         (Some(Ok(image)), _) => image,
-        (_, Safety::NoBackup) => "none; you chose to install without a backup, so there is no way back",
-        _ => "the newest verified backup of the connected reader, found when writing; without one the app stops",
+        (_, Safety::NoBackup) => {
+            "none; you chose to install without a backup, so there is no way back"
+        }
+        _ => {
+            "the newest verified backup of the connected reader, found when writing; without one the app stops"
+        }
     }
 }
 
 /// A modal sheet that shows `confirm` only when there is no `refusal`.
-pub(crate) fn sheet(p: Paint, title: &'static str, body: String, refusal: Option<String>, confirm: El, cancel: fn(&mut State)) -> El {
-    let mut actions = row().key("confirm-actions").w_full().justify_end().gap(space::S2)
-        .child(el().key("confirm-cancel").role("button").label("Cancel").focusable(true).h(30.0).px(space::S3).center()
-            .radius(radius::MD).fill(p.t.control_track).hover(p.t.hover).press(p.t.press).on_press(cancel)
-            .child(text("Cancel").font(type_::LABEL).color(p.t.text).a11y_hidden()));
+pub(crate) fn sheet(
+    p: Paint,
+    title: &'static str,
+    body: String,
+    refusal: Option<String>,
+    confirm: El,
+    cancel: fn(&mut State),
+) -> El {
+    let mut actions = row()
+        .key("confirm-actions")
+        .w_full()
+        .justify_end()
+        .gap(space::S2)
+        .child(
+            el().key("confirm-cancel")
+                .role("button")
+                .label("Cancel")
+                .focusable(true)
+                .h(30.0)
+                .px(space::S3)
+                .center()
+                .radius(radius::MD)
+                .fill(p.t.control_track)
+                .hover(p.t.hover)
+                .press(p.t.press)
+                .on_press(cancel)
+                .child(
+                    text("Cancel")
+                        .font(type_::LABEL)
+                        .color(p.t.text)
+                        .a11y_hidden(),
+                ),
+        );
     if refusal.is_none() {
         actions = actions.child(confirm);
     }
-    el().key("backdrop").absolute(0.0, 0.0).w_full().h_full().center().fill(Color::BLACK.alpha(0.4))
-        .child(col().key("confirm").role("dialog").label(title).modal(true, cancel)
-            .w(440.0).padding(space::S6).gap(space::S3).fill(p.t.card).radius(radius::LG).border(1.0, p.t.card_border)
-            .child(text(title).font(type_::TITLE).color(p.t.text))
-            .child(text(body).w_full().wrap().font(type_::BODY).color(p.t.text_secondary))
-            .children(refusal.map(|why| text(why).key("refusal").w_full().wrap().font(type_::BODY).color(p.danger)))
-            .child(actions))
+    el().key("backdrop")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(Color::BLACK.alpha(0.4))
+        .child(
+            col()
+                .key("confirm")
+                .role("dialog")
+                .label(title)
+                .modal(true, cancel)
+                .w(440.0)
+                .padding(space::S6)
+                .gap(space::S3)
+                .fill(p.t.card)
+                .radius(radius::LG)
+                .border(1.0, p.t.card_border)
+                .child(text(title).font(type_::TITLE).color(p.t.text))
+                .child(
+                    text(body)
+                        .w_full()
+                        .wrap()
+                        .font(type_::BODY)
+                        .color(p.t.text_secondary),
+                )
+                .children(refusal.map(|why| {
+                    text(why)
+                        .key("refusal")
+                        .w_full()
+                        .wrap()
+                        .font(type_::BODY)
+                        .color(p.danger)
+                }))
+                .child(actions),
+        )
 }
 
 pub(crate) fn card(p: Paint, key: &'static str, title: &'static str) -> El {
-    col().key(key).w_full().padding(space::S3).gap(space::S2).radius(radius::LG).fill(p.t.card).border(1.0, p.t.card_border)
+    col()
+        .key(key)
+        .w_full()
+        .padding(space::S3)
+        .gap(space::S2)
+        .radius(radius::LG)
+        .fill(p.t.card)
+        .border(1.0, p.t.card_border)
         .child(text(title).font(type_::SECTION).color(p.t.text_secondary))
 }
 
 pub(crate) fn fact(p: Paint, key: &'static str, label: &'static str, value: &str) -> El {
-    row().key(key).w_full().gap(space::S3)
-        .child(text(label).w(90.0).font(type_::LABEL).color(p.t.text_secondary))
-        .child(text(value.to_string()).font(type_::BODY.mono()).color(p.t.text).selectable(true))
+    row()
+        .key(key)
+        .w_full()
+        .gap(space::S3)
+        .child(
+            text(label)
+                .w(90.0)
+                .font(type_::LABEL)
+                .color(p.t.text_secondary),
+        )
+        .child(
+            text(value.to_string())
+                .font(type_::BODY.mono())
+                .color(p.t.text)
+                .selectable(true),
+        )
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -738,16 +1847,43 @@ pub(crate) enum Kind {
     Danger,
 }
 
-pub(crate) fn button(p: Paint, key: &'static str, label: &'static str, kind: Kind, enabled: bool, action: fn(&mut State, &mut rune::Tx)) -> El {
+pub(crate) fn button(
+    p: Paint,
+    key: &'static str,
+    label: &'static str,
+    kind: Kind,
+    enabled: bool,
+    action: fn(&mut State, &mut rune::Tx),
+) -> El {
     let (fill, ink) = match kind {
         Kind::Plain => (p.t.control_track, p.t.text),
         Kind::Primary => (p.accent, Color::WHITE),
         Kind::Danger => (p.danger, Color::WHITE),
     };
-    let b = el().key(key).role("button").label(label).disabled(!enabled).h(30.0).px(space::S3).center().radius(radius::MD)
+    let b = el()
+        .key(key)
+        .role("button")
+        .label(label)
+        .disabled(!enabled)
+        .h(30.0)
+        .px(space::S3)
+        .center()
+        .radius(radius::MD)
         .fill(if enabled { fill } else { fill.alpha(0.4) })
-        .child(text(label).font(type_::LABEL).color(if enabled { ink } else { ink.alpha(0.5) }).a11y_hidden());
-    if enabled { b.focusable(true).hover(fill.alpha(0.85)).press(p.t.press).on_press(action) } else { b }
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if enabled { ink } else { ink.alpha(0.5) })
+                .a11y_hidden(),
+        );
+    if enabled {
+        b.focusable(true)
+            .hover(fill.alpha(0.85))
+            .press(p.t.press)
+            .on_press(action)
+    } else {
+        b
+    }
 }
 
 /// A byte count for people: KiB below 1 MiB, so a small font pack does not read "0.1 MiB".
@@ -783,12 +1919,18 @@ pub const SCENES: &[Scene] = &[
     }),
     ("confirm-no-backup", |s| {
         demo_device(s);
-        s.guard = Some(Err("No verified backup of device AA:BB:CC:DD:EE:FF. Back up this device before flashing.".into()));
+        s.guard = Some(Err(
+            "No verified backup of device AA:BB:CC:DD:EE:FF. Back up this device before flashing."
+                .into(),
+        ));
         s.confirm_no_backup = true;
     }),
     ("firmware-no-backup", |s| {
         demo_device(s);
-        s.guard = Some(Err("No verified backup of device AA:BB:CC:DD:EE:FF. Back up this device before flashing.".into()));
+        s.guard = Some(Err(
+            "No verified backup of device AA:BB:CC:DD:EE:FF. Back up this device before flashing."
+                .into(),
+        ));
         s.no_backup = true;
     }),
     ("update-available", |s| {
@@ -810,7 +1952,9 @@ pub const SCENES: &[Scene] = &[
     }),
     ("setup-stock", |s| {
         demo_device(s);
-        s.flow = Some(xteink_core::setup::Flow::new(xteink_core::setup::Choice::Stock));
+        s.flow = Some(xteink_core::setup::Flow::new(
+            xteink_core::setup::Choice::Stock,
+        ));
     }),
     ("whole-restore", |s| {
         demo_device(s);
@@ -831,7 +1975,11 @@ pub const SCENES: &[Scene] = &[
         demo_device(s);
         s.busy = Some(crate::Busy {
             what: "Backing up full flash".into(),
-            progress: Some(xteink_core::device::Progress { step: Step::Reading, done: 6 << 20, total: 16 << 20 }),
+            progress: Some(xteink_core::device::Progress {
+                step: Step::Reading,
+                done: 6 << 20,
+                total: 16 << 20,
+            }),
             hint: crate::CABLE,
         });
     }),
@@ -841,7 +1989,11 @@ pub const SCENES: &[Scene] = &[
         old.manifest.created_unix = 1_797_436_000;
         old.manifest.firmware = None;
         old.manifest.image = "x4-aabbccddeeff-1797436000.bin".into();
-        s.backups = Some(Some(vec![demo_backup("AA:BB:CC:DD:EE:FF"), demo_stock_backup("AA:BB:CC:DD:EE:FF"), old]));
+        s.backups = Some(Some(vec![
+            demo_backup("AA:BB:CC:DD:EE:FF"),
+            demo_stock_backup("AA:BB:CC:DD:EE:FF"),
+            old,
+        ]));
     }),
     ("inky-downloading", |s| {
         demo_device(s);
@@ -849,7 +2001,11 @@ pub const SCENES: &[Scene] = &[
         s.card_target = Some(Target::CrossInk);
         s.busy = Some(crate::Busy {
             what: "Oxford English.zip from Inky".into(),
-            progress: Some(xteink_core::device::Progress { step: Step::Downloading, done: 3_400_000, total: 11_602_309 }),
+            progress: Some(xteink_core::device::Progress {
+                step: Step::Downloading,
+                done: 3_400_000,
+                total: 11_602_309,
+            }),
             hint: "",
         });
     }),
@@ -859,7 +2015,11 @@ pub const SCENES: &[Scene] = &[
         s.card_target = Some(Target::CrossInk);
         s.busy = Some(crate::Busy {
             what: "Copying Oxford English to the SD card".into(),
-            progress: Some(xteink_core::device::Progress { step: Step::Writing, done: 24 << 20, total: 31 << 20 }),
+            progress: Some(xteink_core::device::Progress {
+                step: Step::Writing,
+                done: 24 << 20,
+                total: 31 << 20,
+            }),
             hint: "Keep the drive connected until this finishes.",
         });
     }),
@@ -897,14 +2057,19 @@ pub const SCENES: &[Scene] = &[
         stock_backup.manifest.chip = "esp32s3".into();
         stock_backup.manifest.chip_revision = Some("v0.2".into());
         let stock_backup = Some(stock_backup);
-        s.stock_mismatch = Some((firmware, xteink_core::stock::Mismatch {
-            change: xteink_core::firmware::Repartition {
-                changes: vec!["spiffs (spiffs) at 0xFD0000, 80 KiB → littlefs (littlefs), 80 KiB".into()],
-                erase: vec![(0xFD0000, 0x14000)],
-                blocked: None,
+        s.stock_mismatch = Some((
+            firmware,
+            xteink_core::stock::Mismatch {
+                change: xteink_core::firmware::Repartition {
+                    changes: vec![
+                        "spiffs (spiffs) at 0xFD0000, 80 KiB → littlefs (littlefs), 80 KiB".into(),
+                    ],
+                    erase: vec![(0xFD0000, 0x14000)],
+                    blocked: None,
+                },
+                stock_backup,
             },
-            stock_backup,
-        }));
+        ));
     }),
     ("confirm-full-flash", |s| {
         demo_stock(s);
@@ -961,7 +2126,10 @@ pub const SCENES: &[Scene] = &[
             kind: xteink_core::sdcard::Kind::Dictionary,
             name: "wikdict-en-vi.zip".into(),
             dest: "dictionaries".into(),
-            files: vec![("wikdict-en-vi.zip".into(), xteink_core::sdcard::Source::Bytes(vec![0; 3 << 20]))],
+            files: vec![(
+                "wikdict-en-vi.zip".into(),
+                xteink_core::sdcard::Source::Bytes(vec![0; 3 << 20]),
+            )],
             replaces: None,
             target: Target::Stock,
         });
@@ -977,7 +2145,10 @@ pub const SCENES: &[Scene] = &[
             {"filename":"WordWeb.zip","size":19453827,"description":"A dictionary and thesaurus combined."}]}"#;
         s.catalog = Some(crate::Catalog {
             collection: Collection::Dictionaries,
-            packages: Some(xteink_core::catalog::parse(Collection::Dictionaries, body).map_err(|e| e.to_string())),
+            packages: Some(
+                xteink_core::catalog::parse(Collection::Dictionaries, body)
+                    .map_err(|e| e.to_string()),
+            ),
         });
     }),
     ("confirm-dictionary", |s| {
@@ -989,7 +2160,12 @@ pub const SCENES: &[Scene] = &[
             name: "Webster1913".into(),
             dest: ".dictionaries/Webster1913".into(),
             files: ["web1913.dict.dz", "web1913.idx", "web1913.ifo"]
-                .map(|n| (n.to_string(), xteink_core::sdcard::Source::Bytes(vec![0; 4 << 20])))
+                .map(|n| {
+                    (
+                        n.to_string(),
+                        xteink_core::sdcard::Source::Bytes(vec![0; 4 << 20]),
+                    )
+                })
                 .into(),
             replaces: Some("the installed dictionary .dictionaries/Webster1913".into()),
             target: Target::CrossInk,
@@ -999,26 +2175,46 @@ pub const SCENES: &[Scene] = &[
     ("confirm-settings-restore", |s| {
         demo_web(s);
         let setting = |key: &str, name: &str, value: serde_json::Value| xteink_core::web::Setting {
-            key: key.into(), name: name.into(), category: "Reader".into(), kind: "toggle".into(), value, options: Vec::new(), min: None, max: None,
+            key: key.into(),
+            name: name.into(),
+            category: "Reader".into(),
+            kind: "toggle".into(),
+            value,
+            options: Vec::new(),
+            min: None,
+            max: None,
         };
         let backup = SettingsBackup {
             taken_at: 1_797_836_000,
             status: s.web.as_ref().unwrap().status.clone(),
-            settings: vec![setting("darkMode", "Dark Mode", 1.into()), setting("fontFamily", "Font Family", 2.into())],
+            settings: vec![
+                setting("darkMode", "Dark Mode", 1.into()),
+                setting("fontFamily", "Font Family", 2.into()),
+            ],
             networks: vec!["Home".into(), "Office".into()],
         };
         let mut changes = serde_json::Map::new();
         changes.insert("darkMode".into(), 1.into());
-        let plan = Plan { changes, skipped: vec!["Font Family: the option \"Bookerly\" is not on this reader".into()] };
+        let plan = Plan {
+            changes,
+            skipped: vec!["Font Family: the option \"Bookerly\" is not on this reader".into()],
+        };
         s.settings_restore = Some((backup, plan));
     }),
     ("confirm-wifi", |s| {
         demo_web(s);
-        s.wifi_change = Some(WifiChange::Save { ssid: "Office".into(), password: Some("x".into()), index: None });
+        s.wifi_change = Some(WifiChange::Save {
+            ssid: "Office".into(),
+            password: Some("x".into()),
+            index: None,
+        });
     }),
     ("no-backup", |s| {
         demo_device(s);
-        s.guard = Some(Err("No verified backup of device AA:BB:CC:DD:EE:FF. Back up this device before flashing.".into()));
+        s.guard = Some(Err(
+            "No verified backup of device AA:BB:CC:DD:EE:FF. Back up this device before flashing."
+                .into(),
+        ));
     }),
 ];
 
@@ -1031,7 +2227,9 @@ fn demo_rc(with_file: bool) -> xteink_core::setup::Release {
         prerelease: true,
         file: with_file.then(|| xteink_core::setup::Asset {
             name: name.into(),
-            url: format!("https://github.com/uxjulia/CrossInk/releases/download/v2.1.0-rc-2/{name}"),
+            url: format!(
+                "https://github.com/uxjulia/CrossInk/releases/download/v2.1.0-rc-2/{name}"
+            ),
         }),
     }
 }
@@ -1042,15 +2240,29 @@ fn demo_update() -> Option<xteink_core::update::Update> {
         .map(|name| serde_json::json!({ "name": name, "browser_download_url": format!("https://github.com/jellydn/my-xteink/releases/download/v9.0.0/{name}") }))
         .into();
     let body = serde_json::json!({ "tag_name": "v9.0.0", "html_url": "https://github.com/jellydn/my-xteink/releases/tag/v9.0.0", "assets": assets });
-    xteink_core::update::parse_latest(crate::VERSION, body.to_string().as_bytes()).ok().flatten()
+    xteink_core::update::parse_latest(crate::VERSION, body.to_string().as_bytes())
+        .ok()
+        .flatten()
 }
 
 fn demo_device(s: &mut State) {
     use xteink_core::ports::UsbPortInfo;
-    let usb = |vid, pid, product: &str| UsbPortInfo { vid, pid, serial_number: None, manufacturer: None, product: Some(product.into()) };
+    let usb = |vid, pid, product: &str| UsbPortInfo {
+        vid,
+        pid,
+        serial_number: None,
+        manufacturer: None,
+        product: Some(product.into()),
+    };
     s.ports = vec![
-        Port { name: "/dev/cu.usbmodem1101".into(), usb: usb(0x303A, 0x1001, "USB JTAG/serial debug unit") },
-        Port { name: "/dev/cu.usbserial-0001".into(), usb: usb(0x10C4, 0xEA60, "CP2102") },
+        Port {
+            name: "/dev/cu.usbmodem1101".into(),
+            usb: usb(0x303A, 0x1001, "USB JTAG/serial debug unit"),
+        },
+        Port {
+            name: "/dev/cu.usbserial-0001".into(),
+            usb: usb(0x10C4, 0xEA60, "CP2102"),
+        },
     ];
     s.selected = Some(0);
     s.follow_ports = false;
@@ -1060,7 +2272,11 @@ fn demo_device(s: &mut State) {
         revision: Some("v0.4".into()),
         mac: "AA:BB:CC:DD:EE:FF".into(),
         flash_size: 16 << 20,
-        features: vec!["WiFi".into(), "BLE".into(), "Embedded PSRAM 8MB (AP_3v3)".into()],
+        features: vec![
+            "WiFi".into(),
+            "BLE".into(),
+            "Embedded PSRAM 8MB (AP_3v3)".into(),
+        ],
     });
     s.model = Some(Model::X4);
     s.guard = Some(Ok(demo_backup("AA:BB:CC:DD:EE:FF").manifest.title()));
@@ -1068,9 +2284,14 @@ fn demo_device(s: &mut State) {
 }
 
 fn demo_setup() -> xteink_core::setup_backup::SetupBackup {
-    let file = |path: &str, len: u64| xteink_core::setup_backup::CardFile { path: path.into(), len, sha256: String::new() };
+    let file = |path: &str, len: u64| xteink_core::setup_backup::CardFile {
+        path: path.into(),
+        len,
+        sha256: String::new(),
+    };
     xteink_core::setup_backup::SetupBackup {
-        dir: "~/Library/Application Support/xteink-desktop/backups/setups/aabbccddeeff-1797836000".into(),
+        dir: "~/Library/Application Support/xteink-desktop/backups/setups/aabbccddeeff-1797836000"
+            .into(),
         manifest: xteink_core::setup_backup::Manifest {
             created_unix: 1_797_836_000,
             mac: "AA:BB:CC:DD:EE:FF".into(),
@@ -1078,7 +2299,10 @@ fn demo_setup() -> xteink_core::setup_backup::SetupBackup {
             settings: Some("settings.json".into()),
             settings_sha256: None,
             card_dir: "card".into(),
-            card: vec![file(".fonts/Literata/Literata-Regular.cpfont", 6 << 20), file("dictionaries/wikdict-en-vi.zip", 3 << 20)],
+            card: vec![
+                file(".fonts/Literata/Literata-Regular.cpfont", 6 << 20),
+                file("dictionaries/wikdict-en-vi.zip", 3 << 20),
+            ],
         },
     }
 }
@@ -1087,8 +2311,18 @@ fn demo_web(s: &mut State) {
     demo_device(s);
     s.web = Some(crate::Connected {
         host: "192.168.1.42".into(),
-        status: web::Status { version: "2.1.0-4eefdc6-RC".into(), mode: "STA".into(), device: "X4".into(), ip: "192.168.1.42".into() },
-        networks: vec![web::Network { index: 0, ssid: "Home".into(), has_password: true, is_last_connected: true }],
+        status: web::Status {
+            version: "2.1.0-4eefdc6-RC".into(),
+            mode: "STA".into(),
+            device: "X4".into(),
+            ip: "192.168.1.42".into(),
+        },
+        networks: vec![web::Network {
+            index: 0,
+            ssid: "Home".into(),
+            has_password: true,
+            is_last_connected: true,
+        }],
     });
 }
 
@@ -1110,7 +2344,10 @@ fn demo_stock(s: &mut State) {
 }
 
 fn demo_backup(mac: &str) -> Backup {
-    let stem = format!("x4-{}-20261220-100640-crossink-2.1.0-4eefdc6-rc", mac.replace(':', "").to_lowercase());
+    let stem = format!(
+        "x4-{}-20261220-100640-crossink-2.1.0-4eefdc6-rc",
+        mac.replace(':', "").to_lowercase()
+    );
     Backup {
         manifest_path: format!("/tmp/{stem}.json").into(),
         manifest: xteink_core::backup::Manifest {
@@ -1131,7 +2368,10 @@ fn demo_backup(mac: &str) -> Backup {
 }
 
 fn demo_stock_backup(mac: &str) -> Backup {
-    let stem = format!("x4-{}-20261218-073320-xteink-stock-licorice-20261218", mac.replace(':', "").to_lowercase());
+    let stem = format!(
+        "x4-{}-20261218-073320-xteink-stock-licorice-20261218",
+        mac.replace(':', "").to_lowercase()
+    );
     let mut backup = demo_backup(mac);
     backup.manifest_path = format!("/tmp/{stem}.json").into();
     backup.manifest.created_unix = 1_797_550_400;

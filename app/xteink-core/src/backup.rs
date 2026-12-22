@@ -62,13 +62,22 @@ impl Backup {
     pub fn open(manifest_path: &Path) -> Result<Self> {
         let manifest: Manifest = serde_json::from_slice(&std::fs::read(manifest_path)?)?;
         if manifest.format != MANIFEST_FORMAT {
-            return Err(Error::Refused(format!("Unknown manifest format {}.", manifest.format)));
+            return Err(Error::Refused(format!(
+                "Unknown manifest format {}.",
+                manifest.format
+            )));
         }
-        let mut backup = Backup { manifest_path: manifest_path.to_owned(), manifest };
+        let mut backup = Backup {
+            manifest_path: manifest_path.to_owned(),
+            manifest,
+        };
         // Older manifests do not name the firmware. It is read here for display only; the
         // manifest file stays as it was.
         if backup.manifest.firmware.is_none() {
-            backup.manifest.firmware = std::fs::read(backup.image_path()).ok().as_deref().and_then(firmware_in);
+            backup.manifest.firmware = std::fs::read(backup.image_path())
+                .ok()
+                .as_deref()
+                .and_then(firmware_in);
         }
         Ok(backup)
     }
@@ -99,7 +108,13 @@ impl Backup {
 
     /// Writes `image` and its manifest into `dir`, named after the device, the local time and
     /// the firmware, such as `x4-aabbcc001122-20261221-160502-crossink-2.1.0-4eefdc6-rc`.
-    pub fn write(dir: &Path, info: &DeviceInfo, image: &[u8], created_unix: u64, label: Option<&str>) -> Result<Self> {
+    pub fn write(
+        dir: &Path,
+        info: &DeviceInfo,
+        image: &[u8],
+        created_unix: u64,
+        label: Option<&str>,
+    ) -> Result<Self> {
         std::fs::create_dir_all(dir)?;
         let firmware = firmware_in(image);
         let slug: String = firmware
@@ -107,14 +122,23 @@ impl Backup {
             .unwrap_or("unknown")
             .to_lowercase()
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '-' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' {
+                    c
+                } else {
+                    '-'
+                }
+            })
             .collect();
         let stem = format!(
             "x4-{}-{}-{slug}",
             info.mac.replace(':', "").to_lowercase(),
             local_time(created_unix).strftime("%Y%m%d-%H%M%S")
         );
-        let label = label.map(str::trim).filter(|l| !l.is_empty()).map(String::from);
+        let label = label
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from);
         let manifest = Manifest {
             format: MANIFEST_FORMAT,
             tool: concat!("xteink-desktop ", env!("CARGO_PKG_VERSION")).into(),
@@ -129,10 +153,16 @@ impl Backup {
             firmware,
             label,
         };
-        let backup = Backup { manifest_path: dir.join(format!("{stem}.json")), manifest };
+        let backup = Backup {
+            manifest_path: dir.join(format!("{stem}.json")),
+            manifest,
+        };
         std::fs::write(backup.image_path(), image)?;
         // The manifest goes last: an interrupted backup leaves no manifest and never counts.
-        std::fs::write(&backup.manifest_path, serde_json::to_vec_pretty(&backup.manifest)?)?;
+        std::fs::write(
+            &backup.manifest_path,
+            serde_json::to_vec_pretty(&backup.manifest)?,
+        )?;
         Ok(backup)
     }
 }
@@ -143,7 +173,8 @@ fn firmware_in(flash: &[u8]) -> Option<String> {
 }
 
 fn local_time(unix: u64) -> jiff::ZonedDateTime {
-    let at = jiff::Timestamp::from_second(i64::try_from(unix).unwrap_or(0)).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    let at = jiff::Timestamp::from_second(i64::try_from(unix).unwrap_or(0))
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
     at.to_zoned_datetime(jiff::tz::TimeZone::system())
 }
 
@@ -181,7 +212,10 @@ pub fn list(library: &Path) -> Vec<Backup> {
 
 /// The backups in [`list`] of the device with `mac`.
 pub fn backups_of(library: &Path, mac: &str) -> Vec<Backup> {
-    list(library).into_iter().filter(|backup| backup.manifest.mac.eq_ignore_ascii_case(mac)).collect()
+    list(library)
+        .into_iter()
+        .filter(|backup| backup.manifest.mac.eq_ignore_ascii_case(mac))
+        .collect()
 }
 
 /// The newest verified backup of the device with `mac` in `library`. Any code that writes
@@ -223,7 +257,8 @@ pub fn backup_for_write(library: &Path, mac: &str, safety: Safety) -> Result<Opt
 pub fn stock_backup(library: &Path, mac: &str) -> Option<Backup> {
     backups_of(library, mac).into_iter().rev().find(|backup| {
         backup.load_verified_image().is_ok_and(|image| {
-            crate::firmware::booted_app(&image).is_some_and(|app| crate::device::Model::named_in(app).is_none())
+            crate::firmware::booted_app(&image)
+                .is_some_and(|app| crate::device::Model::named_in(app).is_none())
         })
     })
 }
@@ -237,24 +272,37 @@ pub fn library_dir() -> PathBuf {
     let data = if cfg!(target_os = "macos") {
         home.join("Library/Application Support")
     } else {
-        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"))
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local/share"))
     };
     data.join("xteink-desktop/backups")
 }
 
 /// Reads the whole flash of the device on `port` into a new backup in `library`.
 /// `label` is the user's optional note for it.
-pub fn backup_device(port: &Port, library: &Path, label: Option<&str>, progress: &mut dyn FnMut(Progress)) -> Result<Backup> {
+pub fn backup_device(
+    port: &Port,
+    library: &Path,
+    label: Option<&str>,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Backup> {
     Device::session(port, |device| {
         let image = device.read_flash(progress)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
         Backup::write(library, &device.info, &image, now, label)
     })
 }
 
 /// Erases the device on `port` and writes `backup` back, after checking the image and that the
 /// device is the one the backup came from. The caller must have asked the user first.
-pub fn restore_device(port: &Port, backup: &Backup, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+pub fn restore_device(
+    port: &Port,
+    backup: &Backup,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<()> {
     let image = backup.load_verified_image()?;
     Device::session(port, |device| {
         check_restore_target(&backup.manifest, &device.info)?;
@@ -290,15 +338,22 @@ mod tests {
     #[test]
     fn written_backup_reopens_with_independent_checksums() {
         let dir = tempfile::tempdir().unwrap();
-        let backup = Backup::write(dir.path(), &device(MAC, 3), b"abc", 1_700_000_000, None).unwrap();
+        let backup =
+            Backup::write(dir.path(), &device(MAC, 3), b"abc", 1_700_000_000, None).unwrap();
 
         let reopened = Backup::open(&backup.manifest_path).unwrap();
         assert_eq!(reopened, backup);
         // The date part is local time, so only its shape is checked.
         let name = &reopened.manifest.image;
-        assert!(name.starts_with("x4-aabbcc001122-2023111") && name.ends_with("-unknown.bin"), "{name}");
+        assert!(
+            name.starts_with("x4-aabbcc001122-2023111") && name.ends_with("-unknown.bin"),
+            "{name}"
+        );
         // Published digests of "abc" (FIPS 180-2 and RFC 1321).
-        assert_eq!(reopened.manifest.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            reopened.manifest.sha256,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         assert_eq!(reopened.manifest.md5, "900150983cd24fb0d6963f7d28e17f72");
         assert_eq!(reopened.load_verified_image().unwrap(), b"abc");
     }
@@ -310,13 +365,33 @@ mod tests {
         let info = device(MAC, 0x30000);
         let crossink = flash_booting(&app_image(b"\0CrossInk-ESP32-2.1.0-4eefdc6-RC\0"));
 
-        let saved = Backup::write(dir.path(), &info, &crossink, 1_700_000_000, Some("  before RC-3 ")).unwrap();
-        assert_eq!(saved.manifest.firmware.as_deref(), Some("CrossInk 2.1.0-4eefdc6-RC"));
+        let saved = Backup::write(
+            dir.path(),
+            &info,
+            &crossink,
+            1_700_000_000,
+            Some("  before RC-3 "),
+        )
+        .unwrap();
+        assert_eq!(
+            saved.manifest.firmware.as_deref(),
+            Some("CrossInk 2.1.0-4eefdc6-RC")
+        );
         assert_eq!(saved.manifest.label.as_deref(), Some("before RC-3"));
-        assert!(saved.manifest.image.ends_with("-crossink-2.1.0-4eefdc6-rc.bin"), "{}", saved.manifest.image);
+        assert!(
+            saved
+                .manifest
+                .image
+                .ends_with("-crossink-2.1.0-4eefdc6-rc.bin"),
+            "{}",
+            saved.manifest.image
+        );
         let title = saved.manifest.title();
         // 1_700_000_000 is 14 Nov 2023 22:13 UTC: the 14th or 15th in every time zone.
-        assert!(title.starts_with("CrossInk 2.1.0-4eefdc6-RC · 1") && title.contains(" Nov 2023, "), "{title}");
+        assert!(
+            title.starts_with("CrossInk 2.1.0-4eefdc6-RC · 1") && title.contains(" Nov 2023, "),
+            "{title}"
+        );
         assert!(title.ends_with(" · before RC-3"), "{title}");
 
         // A 0.2.1 manifest: no firmware or label fields, and the old file name.
@@ -330,11 +405,26 @@ mod tests {
         std::fs::write(&old_path, serde_json::to_vec(&old).unwrap()).unwrap();
 
         let opened = Backup::open(&old_path).unwrap();
-        assert_eq!(opened.manifest.firmware.as_deref(), Some("CrossInk 2.1.0-4eefdc6-RC"), "read from the image");
+        assert_eq!(
+            opened.manifest.firmware.as_deref(),
+            Some("CrossInk 2.1.0-4eefdc6-RC"),
+            "read from the image"
+        );
         assert_eq!(opened.manifest.label, None);
         assert!(opened.load_verified_image().is_ok());
-        assert!(!std::fs::read_to_string(&old_path).unwrap().contains("firmware"), "the old manifest is not rewritten");
-        assert!(Backup::open(&saved.manifest_path).unwrap().manifest.title().starts_with("CrossInk"));
+        assert!(
+            !std::fs::read_to_string(&old_path)
+                .unwrap()
+                .contains("firmware"),
+            "the old manifest is not rewritten"
+        );
+        assert!(
+            Backup::open(&saved.manifest_path)
+                .unwrap()
+                .manifest
+                .title()
+                .starts_with("CrossInk")
+        );
     }
 
     #[test]
@@ -345,21 +435,30 @@ mod tests {
         let mut flipped = image(64);
         flipped[40] ^= 1;
         std::fs::write(backup.image_path(), &flipped).unwrap();
-        assert!(matches!(backup.load_verified_image(), Err(Error::Refused(why)) if why.contains("SHA-256")));
+        assert!(
+            matches!(backup.load_verified_image(), Err(Error::Refused(why)) if why.contains("SHA-256"))
+        );
 
         std::fs::write(backup.image_path(), image(63)).unwrap();
-        assert!(matches!(backup.load_verified_image(), Err(Error::Refused(why)) if why.contains("63 bytes")));
+        assert!(
+            matches!(backup.load_verified_image(), Err(Error::Refused(why)) if why.contains("63 bytes"))
+        );
     }
 
     #[test]
     fn restore_target_must_be_the_same_device() {
         let dir = tempfile::tempdir().unwrap();
-        let manifest = Backup::write(dir.path(), &device(MAC, 64), &image(64), 1, None).unwrap().manifest;
+        let manifest = Backup::write(dir.path(), &device(MAC, 64), &image(64), 1, None)
+            .unwrap()
+            .manifest;
 
         assert!(check_restore_target(&manifest, &device(&MAC.to_lowercase(), 64)).is_ok());
         assert!(check_restore_target(&manifest, &device("AA:BB:CC:00:11:23", 64)).is_err());
         assert!(check_restore_target(&manifest, &device(MAC, 128)).is_err());
-        let s3 = DeviceInfo { chip: "esp32s3".into(), ..device(MAC, 64) };
+        let s3 = DeviceInfo {
+            chip: "esp32s3".into(),
+            ..device(MAC, 64)
+        };
         assert!(check_restore_target(&manifest, &s3).is_err());
     }
 
@@ -390,10 +489,16 @@ mod tests {
         Backup::write(dir.path(), &info, &stock, 300, None).unwrap();
         Backup::write(dir.path(), &info, &crossink, 400, None).unwrap();
 
-        assert_eq!(stock_backup(dir.path(), MAC).unwrap().manifest_path, first_stock.manifest_path);
+        assert_eq!(
+            stock_backup(dir.path(), MAC).unwrap().manifest_path,
+            first_stock.manifest_path
+        );
         // A damaged copy does not count, so the next stock backup is offered.
         std::fs::write(first_stock.image_path(), b"damaged").unwrap();
-        assert_eq!(stock_backup(dir.path(), MAC).unwrap().manifest.created_unix, 300);
+        assert_eq!(
+            stock_backup(dir.path(), MAC).unwrap().manifest.created_unix,
+            300
+        );
         assert!(stock_backup(dir.path(), "11:22:33:44:55:66").is_none());
     }
 
@@ -401,9 +506,17 @@ mod tests {
     fn guard_picks_the_newest_backup_that_still_verifies() {
         let dir = tempfile::tempdir().unwrap();
         let old = Backup::write(dir.path(), &device(MAC, 64), &image(64), 100, None).unwrap();
-        let newest_damaged = Backup::write(dir.path(), &device(MAC, 64), &image(64), 300, None).unwrap();
+        let newest_damaged =
+            Backup::write(dir.path(), &device(MAC, 64), &image(64), 300, None).unwrap();
         std::fs::write(newest_damaged.image_path(), b"damaged").unwrap();
-        Backup::write(dir.path(), &device("11:22:33:44:55:66", 64), &image(64), 400, None).unwrap();
+        Backup::write(
+            dir.path(),
+            &device("11:22:33:44:55:66", 64),
+            &image(64),
+            400,
+            None,
+        )
+        .unwrap();
         // An interrupted backup: an image with no manifest.
         std::fs::write(dir.path().join("x4-aabbcc001122-500.bin"), image(64)).unwrap();
 
@@ -414,15 +527,31 @@ mod tests {
     #[test]
     fn guard_refuses_a_device_without_a_verified_backup() {
         let dir = tempfile::tempdir().unwrap();
-        Backup::write(dir.path(), &device("11:22:33:44:55:66", 64), &image(64), 1, None).unwrap();
+        Backup::write(
+            dir.path(),
+            &device("11:22:33:44:55:66", 64),
+            &image(64),
+            1,
+            None,
+        )
+        .unwrap();
 
-        assert!(matches!(require_verified_backup(dir.path(), MAC), Err(Error::Refused(_))));
+        assert!(matches!(
+            require_verified_backup(dir.path(), MAC),
+            Err(Error::Refused(_))
+        ));
         assert!(require_verified_backup(&dir.path().join("missing"), MAC).is_err());
         // Only the user's explicit choice lets a write go ahead without one.
         assert!(backup_for_write(dir.path(), MAC, Safety::RequireBackup).is_err());
-        assert!(backup_for_write(dir.path(), MAC, Safety::NoBackup).unwrap().is_none());
+        assert!(
+            backup_for_write(dir.path(), MAC, Safety::NoBackup)
+                .unwrap()
+                .is_none()
+        );
         let saved = Backup::write(dir.path(), &device(MAC, 64), &image(64), 2, None).unwrap();
-        let kept = backup_for_write(dir.path(), MAC, Safety::RequireBackup).unwrap().unwrap();
+        let kept = backup_for_write(dir.path(), MAC, Safety::RequireBackup)
+            .unwrap()
+            .unwrap();
         assert_eq!(kept.manifest_path, saved.manifest_path);
     }
 }

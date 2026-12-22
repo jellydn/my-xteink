@@ -135,8 +135,15 @@ pub enum Found {
 
 pub enum WifiChange {
     /// `None` keeps the password the reader has for an existing network.
-    Save { ssid: String, password: Option<String>, index: Option<u32> },
-    Delete { ssid: String, index: u32 },
+    Save {
+        ssid: String,
+        password: Option<String>,
+        index: Option<u32>,
+    },
+    Delete {
+        ssid: String,
+        index: u32,
+    },
 }
 
 struct Busy {
@@ -301,8 +308,14 @@ impl State {
         if !self.follow_ports {
             return false;
         }
-        let Ok(found) = ports::scan() else { return false };
-        if found.iter().map(|p| &p.name).eq(self.ports.iter().map(|p| &p.name)) {
+        let Ok(found) = ports::scan() else {
+            return false;
+        };
+        if found
+            .iter()
+            .map(|p| &p.name)
+            .eq(self.ports.iter().map(|p| &p.name))
+        {
             return false;
         }
         let before = self.port().map(|p| p.name.clone());
@@ -327,18 +340,33 @@ impl State {
     }
 
     /// Runs a device `job` on a worker thread with the selected port.
-    fn spawn(&mut self, what: impl Into<String>, job: impl FnOnce(Port, PathBuf, &dyn Fn(Event)) -> Event + Send + 'static) {
-        let Some(port) = self.port().cloned() else { return };
+    fn spawn(
+        &mut self,
+        what: impl Into<String>,
+        job: impl FnOnce(Port, PathBuf, &dyn Fn(Event)) -> Event + Send + 'static,
+    ) {
+        let Some(port) = self.port().cloned() else {
+            return;
+        };
         let library = self.library.clone();
         self.spawn_job(what, CABLE, move |send| job(port, library, send));
     }
 
     /// Runs `job` on a worker thread with a channel back to `poll`. One job at a time.
-    fn spawn_job(&mut self, what: impl Into<String>, hint: &'static str, job: impl FnOnce(&dyn Fn(Event)) -> Event + Send + 'static) {
+    fn spawn_job(
+        &mut self,
+        what: impl Into<String>,
+        hint: &'static str,
+        job: impl FnOnce(&dyn Fn(Event)) -> Event + Send + 'static,
+    ) {
         if self.busy.is_some() {
             return;
         }
-        self.busy = Some(Busy { what: what.into(), progress: None, hint });
+        self.busy = Some(Busy {
+            what: what.into(),
+            progress: None,
+            hint,
+        });
         self.notice = None;
         let (sender, waker) = (self.sender.clone(), self.waker.clone());
         std::thread::spawn(move || {
@@ -374,7 +402,9 @@ impl State {
     /// Asks for the source, plans the install, and opens the confirmation sheet. Nothing is
     /// written to the card until the user confirms.
     fn choose_sd_source(&mut self, kind: Kind, tx: &mut Tx) {
-        let Some(target) = self.card_target else { return };
+        let Some(target) = self.card_target else {
+            return;
+        };
         // Stock imports a dictionary from the StarDict ZIP as downloaded, not from a folder.
         let (title, folder) = match (kind, target) {
             (Kind::Font, _) => ("Choose one font family folder", true),
@@ -382,9 +412,14 @@ impl State {
             (Kind::Dictionary, Target::Stock) => ("Choose a StarDict dictionary ZIP", false),
             (Kind::SleepImage, _) => ("Choose a sleep image", false),
         };
-        let options = FileDialogOptions { title: title.into(), ..Default::default() };
+        let options = FileDialogOptions {
+            title: title.into(),
+            ..Default::default()
+        };
         let on_answer = move |s: &mut State, answer: rune::FileDialogResult, _: &mut Tx| {
-            let (Ok(Some(source)), Some(card)) = (answer, s.card.clone()) else { return };
+            let (Ok(Some(source)), Some(card)) = (answer, s.card.clone()) else {
+                return;
+            };
             let planned = match kind {
                 Kind::Font => sdcard::plan_font(&card, &source, s.card_model, target),
                 Kind::Dictionary => sdcard::plan_dictionary(&card, &source, target),
@@ -405,34 +440,60 @@ impl State {
     }
 
     fn open_catalog(&mut self, collection: Collection) {
-        self.catalog = Some(Catalog { collection, packages: None });
+        self.catalog = Some(Catalog {
+            collection,
+            packages: None,
+        });
         self.spawn_job("Reading Inky's catalog", "", move |_| {
-            Event::Listed(collection, catalog::list(collection).map_err(|e| e.to_string()))
+            Event::Listed(
+                collection,
+                catalog::list(collection).map_err(|e| e.to_string()),
+            )
         });
     }
 
     /// Downloads into a temporary folder only. The copy to the card waits for the same
     /// confirmation sheet as a folder the user chose.
     fn download(&mut self, index: usize) {
-        let Some(Catalog { collection, packages: Some(Ok(packages)) }) = &self.catalog else { return };
+        let Some(Catalog {
+            collection,
+            packages: Some(Ok(packages)),
+        }) = &self.catalog
+        else {
+            return;
+        };
         let (collection, package) = (*collection, packages[index].clone());
         self.catalog = None;
         let cache = std::env::temp_dir().join("xteink-catalog");
         self.spawn_job(format!("{} from Inky", package.filename), "", move |send| {
-            let result = catalog::download(collection, &package, &cache, &mut |p| send(Event::Progress(p)));
+            let result = catalog::download(collection, &package, &cache, &mut |p| {
+                send(Event::Progress(p))
+            });
             Event::Downloaded(collection, result.map_err(|e| e.to_string()))
         });
     }
 
     /// Called only from the SD-card confirmation sheet's button.
     fn sd_install_confirmed(&mut self) {
-        let (Some(plan), Some(card)) = (self.sd_install.take(), self.card.clone()) else { return };
+        let (Some(plan), Some(card)) = (self.sd_install.take(), self.card.clone()) else {
+            return;
+        };
         let what = format!("Copying {} to the SD card", plan.name);
-        self.spawn_job(what, "Keep the drive connected until this finishes.", move |send| {
-            let result = sdcard::apply(&card, &plan, &mut |p| send(Event::Progress(p)))
-                .map(|()| format!("{} copied to {} and verified.", plan.name, plan.dest.display()));
-            Event::Copied(plan.kind, result.map_err(|e| e.to_string()))
-        });
+        self.spawn_job(
+            what,
+            "Keep the drive connected until this finishes.",
+            move |send| {
+                let result =
+                    sdcard::apply(&card, &plan, &mut |p| send(Event::Progress(p))).map(|()| {
+                        format!(
+                            "{} copied to {} and verified.",
+                            plan.name,
+                            plan.dest.display()
+                        )
+                    });
+                Event::Copied(plan.kind, result.map_err(|e| e.to_string()))
+            },
+        );
     }
 
     fn read_info(&mut self) {
@@ -444,7 +505,9 @@ impl State {
     fn back_up(&mut self) {
         let label = self.backup_label.text.clone();
         self.spawn("Backing up full flash", move |port, library, send| {
-            let result = backup::backup_device(&port, &library, Some(&label), &mut |p| send(Event::Progress(p)));
+            let result = backup::backup_device(&port, &library, Some(&label), &mut |p| {
+                send(Event::Progress(p))
+            });
             Event::BackedUp(result.map_err(|e| e.to_string()))
         });
     }
@@ -452,7 +515,10 @@ impl State {
     /// Opens the backup list. Backups from 0.2.1 and older name no firmware, so listing reads
     /// their images; that runs as a job.
     fn open_backups(&mut self) {
-        let (library, mac) = (self.library.clone(), self.device.as_ref().map(|info| info.mac.clone()));
+        let (library, mac) = (
+            self.library.clone(),
+            self.device.as_ref().map(|info| info.mac.clone()),
+        );
         self.backups = Some(None);
         self.spawn_job("Reading backups", "", move |_| {
             Event::Backups(match mac {
@@ -474,7 +540,12 @@ impl State {
         tx.open_file(options, |s: &mut State, answer, _| match answer {
             Ok(Some(path)) => match Backup::open(&path) {
                 Ok(chosen) => s.confirm = Some(chosen),
-                Err(e) => s.notice = Some(Notice::Error(format!("Cannot open {}: {e}", path.display()))),
+                Err(e) => {
+                    s.notice = Some(Notice::Error(format!(
+                        "Cannot open {}: {e}",
+                        path.display()
+                    )))
+                }
             },
             Ok(None) => {}
             Err(e) => s.notice = Some(Notice::Error(e.to_string())),
@@ -483,7 +554,9 @@ impl State {
 
     /// Called only from the confirmation sheet's erase button.
     fn restore_confirmed(&mut self) {
-        let Some(chosen) = self.confirm.take() else { return };
+        let Some(chosen) = self.confirm.take() else {
+            return;
+        };
         self.spawn("Restoring backup", move |port, _, send| {
             let result = backup::restore_device(&port, &chosen, &mut |p| send(Event::Progress(p)));
             Event::Restored(result.map_err(|e| e.to_string()))
@@ -491,8 +564,11 @@ impl State {
     }
 
     fn choose_firmware(&mut self, tx: &mut Tx) {
-        let options = FileDialogOptions { title: "Choose a firmware image".into(), ..Default::default() }
-            .filter("ESP app image", &["bin"]);
+        let options = FileDialogOptions {
+            title: "Choose a firmware image".into(),
+            ..Default::default()
+        }
+        .filter("ESP app image", &["bin"]);
         tx.open_file(options, |s: &mut State, answer, _| match answer {
             Ok(Some(path)) => match Firmware::open(&path) {
                 Ok(chosen) => s.install = Some(chosen),
@@ -524,18 +600,23 @@ impl State {
 
     /// Downloads the found release and opens the usual install sheet, with its guard checks.
     fn install_found(&mut self) {
-        let (Some((for_model, found)), Some(model)) = (self.found.clone(), self.model) else { return };
+        let (Some((for_model, found)), Some(model)) = (self.found.clone(), self.model) else {
+            return;
+        };
         let (choice, channel) = (self.pick, self.channel);
         self.guided = None;
         match found {
             Found::Stock(_) => self.fetch_stock(),
             // Read for this model: its file is known.
-            Found::Github(release) if for_model == Some(model) => self.spawn_job("Downloading firmware from GitHub", "", move |_| {
-                Event::Official(setup::download(&release, model).map_err(|e| e.to_string()))
-            }),
+            Found::Github(release) if for_model == Some(model) => {
+                self.spawn_job("Downloading firmware from GitHub", "", move |_| {
+                    Event::Official(setup::download(&release, model).map_err(|e| e.to_string()))
+                })
+            }
             // Read without a model: find the model's file on the same channel now.
             Found::Github(_) => self.spawn_job("Downloading firmware from GitHub", "", move |_| {
-                let result = setup::latest(choice, Some(model), channel).and_then(|release| setup::download(&release, model));
+                let result = setup::latest(choice, Some(model), channel)
+                    .and_then(|release| setup::download(&release, model));
                 Event::Official(result.map_err(|e| e.to_string()))
             }),
         }
@@ -546,13 +627,18 @@ impl State {
     /// different one opens the mismatch sheet.
     fn fetch_stock(&mut self) {
         let Some(model) = self.model else { return };
-        self.spawn("Downloading stock firmware from XTEINK", move |port, library, _| {
-            let result = stock::latest(model)
-                .and_then(|release| stock::download(&release))
-                .and_then(|firmware| Ok((stock::preflight(&port, &library, &firmware)?, firmware)))
-                .map(|(mismatch, firmware)| (firmware, mismatch));
-            Event::Stock(result.map_err(|e| e.to_string()))
-        });
+        self.spawn(
+            "Downloading stock firmware from XTEINK",
+            move |port, library, _| {
+                let result = stock::latest(model)
+                    .and_then(|release| stock::download(&release))
+                    .and_then(|firmware| {
+                        Ok((stock::preflight(&port, &library, &firmware)?, firmware))
+                    })
+                    .map(|(mismatch, firmware)| (firmware, mismatch));
+                Event::Stock(result.map_err(|e| e.to_string()))
+            },
+        );
     }
 
     /// Called only from the install sheet's confirm button.
@@ -571,27 +657,47 @@ impl State {
 
     /// Called only from the full-flash sheet's confirm button.
     fn full_flash_confirmed(&mut self) {
-        let (Some(chosen), Some(model), safety) = (self.full_flash.take(), self.model, self.safety()) else { return };
+        let (Some(chosen), Some(model), safety) =
+            (self.full_flash.take(), self.model, self.safety())
+        else {
+            return;
+        };
         self.spawn("Writing XTEINK's full image", move |port, library, send| {
-            let result = stock::flash_full(&port, &library, &chosen, model, safety, &mut |p| send(Event::Progress(p)));
+            let result = stock::flash_full(&port, &library, &chosen, model, safety, &mut |p| {
+                send(Event::Progress(p))
+            });
             Event::FullFlashed(result.map_err(|e| e.to_string()))
         });
     }
 
     fn run_install(&mut self, chosen: Firmware, table: TableChoice) {
-        let (Some(model), safety) = (self.model, self.safety()) else { return };
+        let (Some(model), safety) = (self.model, self.safety()) else {
+            return;
+        };
         self.spawn("Installing firmware", move |port, library, send| {
-            let result = firmware::install(&port, &library, &chosen, model, table, safety, &mut |p| send(Event::Progress(p)));
+            let result =
+                firmware::install(&port, &library, &chosen, model, table, safety, &mut |p| {
+                    send(Event::Progress(p))
+                });
             Event::Installed(result.map_err(|e| e.to_string()))
         });
     }
 
     /// Runs a job against the reader's web server at `host`.
-    fn spawn_web(&mut self, host: String, what: &'static str, job: impl FnOnce(Reader, String, PathBuf) -> Event + Send + 'static) {
+    fn spawn_web(
+        &mut self,
+        host: String,
+        what: &'static str,
+        job: impl FnOnce(Reader, String, PathBuf) -> Event + Send + 'static,
+    ) {
         match Reader::new(&host) {
             Ok(reader) => {
                 let library = self.library.clone();
-                self.spawn_job(what, "Keep File Transfer open on the reader until this finishes.", move |_| job(reader, host, library));
+                self.spawn_job(
+                    what,
+                    "Keep File Transfer open on the reader until this finishes.",
+                    move |_| job(reader, host, library),
+                );
             }
             Err(e) => self.notice = Some(Notice::Error(e.to_string())),
         }
@@ -599,7 +705,11 @@ impl State {
 
     /// Runs a job against the reader that the last Connect reached, not the address in the form,
     /// which the user can edit after Connect.
-    fn spawn_connected(&mut self, what: &'static str, job: impl FnOnce(Reader, String, PathBuf) -> Event + Send + 'static) {
+    fn spawn_connected(
+        &mut self,
+        what: &'static str,
+        job: impl FnOnce(Reader, String, PathBuf) -> Event + Send + 'static,
+    ) {
         if let Some(host) = self.web.as_ref().map(|c| c.host.clone()) {
             self.spawn_web(host, what, job);
         }
@@ -613,23 +723,31 @@ impl State {
     /// reader reports; see [`lan_address_for`].
     fn connect_web(&mut self) {
         let host = self.host.text.trim().to_string();
-        self.spawn_web(host, "Connecting to the reader over Wi-Fi", |reader, host, _| {
-            let mut tries = 0;
-            loop {
-                tries += 1;
-                match read_web(&reader, host.clone()) {
-                    Err(_) if tries < 6 => std::thread::sleep(std::time::Duration::from_secs(10)),
-                    result => {
-                        return Event::Web(result.map(|mut connected| {
-                            if let Some(ip) = lan_address_for(&connected.host, &connected.status.ip) {
-                                connected.host = ip;
-                            }
-                            connected
-                        }));
+        self.spawn_web(
+            host,
+            "Connecting to the reader over Wi-Fi",
+            |reader, host, _| {
+                let mut tries = 0;
+                loop {
+                    tries += 1;
+                    match read_web(&reader, host.clone()) {
+                        Err(_) if tries < 6 => {
+                            std::thread::sleep(std::time::Duration::from_secs(10))
+                        }
+                        result => {
+                            return Event::Web(result.map(|mut connected| {
+                                if let Some(ip) =
+                                    lan_address_for(&connected.host, &connected.status.ip)
+                                {
+                                    connected.host = ip;
+                                }
+                                connected
+                            }));
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
     }
 
     fn back_up_settings(&mut self) {
@@ -668,9 +786,13 @@ impl State {
 
     /// Called only from the settings restore sheet's button.
     fn settings_restore_confirmed(&mut self) {
-        let Some((backup, plan)) = self.settings_restore.take() else { return };
+        let Some((backup, plan)) = self.settings_restore.take() else {
+            return;
+        };
         self.spawn_connected("Restoring settings", move |reader, _, _| {
-            Event::SettingsRestored(web::restore(&reader, &backup, &plan).map_err(|e| e.to_string()))
+            Event::SettingsRestored(
+                web::restore(&reader, &backup, &plan).map_err(|e| e.to_string()),
+            )
         });
     }
 
@@ -682,35 +804,69 @@ impl State {
             self.notice = Some(Notice::Error("Type the network name first.".into()));
             return;
         }
-        let index = self.web.as_ref().and_then(|c| c.networks.iter().find(|n| n.ssid == ssid)).map(|n| n.index);
+        let index = self
+            .web
+            .as_ref()
+            .and_then(|c| c.networks.iter().find(|n| n.ssid == ssid))
+            .map(|n| n.index);
         let typed = self.password.text.clone();
-        let password = if typed.is_empty() && index.is_some() { None } else { Some(typed) };
-        self.wifi_change = Some(WifiChange::Save { ssid, password, index });
+        let password = if typed.is_empty() && index.is_some() {
+            None
+        } else {
+            Some(typed)
+        };
+        self.wifi_change = Some(WifiChange::Save {
+            ssid,
+            password,
+            index,
+        });
     }
 
     /// Called only from the Wi-Fi sheet's button.
     fn wifi_change_confirmed(&mut self) {
-        let Some(change) = self.wifi_change.take() else { return };
+        let Some(change) = self.wifi_change.take() else {
+            return;
+        };
         self.ssid.text.clear();
         self.password.text.clear();
-        self.spawn_connected("Changing the reader's Wi-Fi networks", move |reader, host, _| {
-            let (written, done) = match &change {
-                WifiChange::Save { ssid, password, index } => {
-                    (reader.save_network(ssid, password.as_deref(), *index), format!("Network \"{ssid}\" saved on the reader."))
-                }
-                WifiChange::Delete { ssid, index } => (reader.delete_network(*index), format!("Network \"{ssid}\" removed from the reader.")),
-            };
-            Event::WifiChanged(done, written.map_err(|e| e.to_string()).and_then(|()| read_web(&reader, host)))
-        });
+        self.spawn_connected(
+            "Changing the reader's Wi-Fi networks",
+            move |reader, host, _| {
+                let (written, done) = match &change {
+                    WifiChange::Save {
+                        ssid,
+                        password,
+                        index,
+                    } => (
+                        reader.save_network(ssid, password.as_deref(), *index),
+                        format!("Network \"{ssid}\" saved on the reader."),
+                    ),
+                    WifiChange::Delete { ssid, index } => (
+                        reader.delete_network(*index),
+                        format!("Network \"{ssid}\" removed from the reader."),
+                    ),
+                };
+                Event::WifiChanged(
+                    done,
+                    written
+                        .map_err(|e| e.to_string())
+                        .and_then(|()| read_web(&reader, host)),
+                )
+            },
+        );
     }
 
     /// Asks GitHub for the latest release on a thread of its own, not as a job: the check is not
     /// a reader job, so it must not block one or end one.
     fn check_for_updates(&self, asked: bool) {
-        let api = std::env::var("XTEINK_RELEASE_API").unwrap_or_else(|_| update::RELEASES_API.into());
+        let api =
+            std::env::var("XTEINK_RELEASE_API").unwrap_or_else(|_| update::RELEASES_API.into());
         let (sender, waker) = (self.sender.clone(), self.waker.clone());
         std::thread::spawn(move || {
-            let _ = sender.send(Event::UpdateChecked(asked, update::latest(&api, VERSION).map_err(|e| e.to_string())));
+            let _ = sender.send(Event::UpdateChecked(
+                asked,
+                update::latest(&api, VERSION).map_err(|e| e.to_string()),
+            ));
             if let Some(waker) = &waker {
                 waker();
             }
@@ -719,7 +875,9 @@ impl State {
 
     /// A job, so no reader job can start while the app replaces itself.
     fn install_update(&mut self) {
-        let Some(found) = self.update.clone() else { return };
+        let Some(found) = self.update.clone() else {
+            return;
+        };
         self.spawn_job("Downloading and installing the update", "", move |_| {
             let Some(app) = update::running_app() else {
                 return Event::Updated(Err("This copy does not run from an app bundle. Install the update with install.sh.".into()));
@@ -739,8 +897,14 @@ impl State {
             Event::UpdateChecked(asked, result) => {
                 match result {
                     // An installed update keeps its bar: a later check must not rename it.
-                    Ok(Some(found)) if !self.updated && self.busy.is_none() => self.update = Some(found),
-                    Ok(None) if asked => self.notice = Some(Notice::Ok(format!("XTEINK Desktop {VERSION} is the latest version."))),
+                    Ok(Some(found)) if !self.updated && self.busy.is_none() => {
+                        self.update = Some(found)
+                    }
+                    Ok(None) if asked => {
+                        self.notice = Some(Notice::Ok(format!(
+                            "XTEINK Desktop {VERSION} is the latest version."
+                        )))
+                    }
                     Err(e) if asked => self.notice = Some(Notice::Error(e)),
                     // At start, an offline computer or GitHub's rate limit is not worth a message.
                     _ => {}
@@ -763,10 +927,16 @@ impl State {
                 self.advance(Step::Backup);
                 self.guard = Some(Ok(done.manifest.title()));
                 self.backup_label = TextEdit::default();
-                self.notice = Some(Notice::Ok(format!("Backup saved and verified: {}. File: {}", done.manifest.title(), done.manifest_path.display())));
+                self.notice = Some(Notice::Ok(format!(
+                    "Backup saved and verified: {}. File: {}",
+                    done.manifest.title(),
+                    done.manifest_path.display()
+                )));
             }
             Event::Restored(Ok(())) => {
-                self.notice = Some(Notice::Ok("Restore written and verified. The reader restarts now.".into()));
+                self.notice = Some(Notice::Ok(
+                    "Restore written and verified. The reader restarts now.".into(),
+                ));
             }
             Event::Installed(Ok(slot)) => {
                 self.advance(Step::Firmware);
@@ -775,7 +945,9 @@ impl State {
                 )));
             }
             Event::Stock(Ok((firmware, None))) => self.install = Some(firmware),
-            Event::Stock(Ok((firmware, Some(mismatch)))) => self.stock_mismatch = Some((firmware, mismatch)),
+            Event::Stock(Ok((firmware, Some(mismatch)))) => {
+                self.stock_mismatch = Some((firmware, mismatch))
+            }
             Event::Backups(found) => {
                 if self.backups.is_some() {
                     self.backups = Some(Some(found));
@@ -787,7 +959,9 @@ impl State {
                 }
             }
             Event::Downloaded(collection, Ok(folder)) => {
-                let Some(card) = self.card.clone() else { return };
+                let Some(card) = self.card.clone() else {
+                    return;
+                };
                 let planned = match collection.kind() {
                     // Inky's packages are CrossInk formats; the card shows Inky only for CrossInk.
                     Kind::Dictionary => sdcard::plan_dictionary(&card, &folder, Target::CrossInk),
@@ -843,10 +1017,14 @@ impl State {
             Event::SetupOpened(Ok(whole)) => self.whole = Some(whole),
             Event::BackupChosen(Ok(title)) => {
                 self.finish_step(Step::Backup);
-                self.notice = Some(Notice::Ok(format!("Backup step done with the verified backup {title}. Flashing still checks it against the connected reader.")));
+                self.notice = Some(Notice::Ok(format!(
+                    "Backup step done with the verified backup {title}. Flashing still checks it against the connected reader."
+                )));
             }
             Event::CardRestored(Ok(count)) => {
-                self.notice = Some(Notice::Ok(format!("{count} file(s) copied to the card and verified. Eject the drive in Finder, then restart the reader.")));
+                self.notice = Some(Notice::Ok(format!(
+                    "{count} file(s) copied to the card and verified. Eject the drive in Finder, then restart the reader."
+                )));
             }
             Event::Copied(kind, Ok(line)) => {
                 self.advance(match kind {
@@ -854,7 +1032,9 @@ impl State {
                     Kind::Dictionary => Step::Dictionary,
                     Kind::SleepImage => Step::SleepImage,
                 });
-                self.notice = Some(Notice::Ok(format!("{line} Eject the drive in Finder, then restart the reader so it finds the new files.")));
+                self.notice = Some(Notice::Ok(format!(
+                    "{line} Eject the drive in Finder, then restart the reader so it finds the new files."
+                )));
             }
             Event::Info(Err(e))
             | Event::BackedUp(Err(e))
@@ -895,23 +1075,47 @@ fn lan_address_for(host: &str, reported: &str) -> Option<String> {
 fn read_web(reader: &Reader, host: String) -> Result<Connected, String> {
     let status = reader.status().map_err(|e| e.to_string())?;
     let networks = reader.networks().map_err(|e| e.to_string())?;
-    Ok(Connected { host, status, networks })
+    Ok(Connected {
+        host,
+        status,
+        networks,
+    })
 }
 
 fn restored_notice(done: &Restored) -> Notice {
-    let mut lines = vec![format!("{} setting(s) written and read back.", done.written)];
+    let mut lines = vec![format!(
+        "{} setting(s) written and read back.",
+        done.written
+    )];
     if !done.differ.is_empty() {
-        lines.push(format!("Still different on the reader: {}.", done.differ.join(", ")));
+        lines.push(format!(
+            "Still different on the reader: {}.",
+            done.differ.join(", ")
+        ));
     }
-    lines.extend(done.skipped.iter().map(|why| format!("Not restored: {why}.")));
+    lines.extend(
+        done.skipped
+            .iter()
+            .map(|why| format!("Not restored: {why}.")),
+    );
     if !done.missing_networks.is_empty() {
-        lines.push(format!("Add these networks again with their passwords: {}.", done.missing_networks.join(", ")));
+        lines.push(format!(
+            "Add these networks again with their passwords: {}.",
+            done.missing_networks.join(", ")
+        ));
     }
     let line = lines.join(" ");
-    if done.differ.is_empty() { Notice::Ok(line) } else { Notice::Error(line) }
+    if done.differ.is_empty() {
+        Notice::Ok(line)
+    } else {
+        Notice::Error(line)
+    }
 }
 
-fn read_info(port: &Port, library: &std::path::Path) -> xteink_core::Result<(DeviceInfo, Result<String, String>)> {
+fn read_info(
+    port: &Port,
+    library: &std::path::Path,
+) -> xteink_core::Result<(DeviceInfo, Result<String, String>)> {
     let device = Device::connect(port)?;
     let info = device.info.clone();
     device.finish()?;

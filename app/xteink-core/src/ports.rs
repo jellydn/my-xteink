@@ -1,7 +1,7 @@
 //! Finding the reader among the host's USB serial ports.
 
-use serialport::{SerialPortInfo, SerialPortType};
 pub use serialport::UsbPortInfo;
+use serialport::{SerialPortInfo, SerialPortType};
 
 use crate::Result;
 
@@ -43,7 +43,10 @@ fn usb_ports(ports: Vec<SerialPortInfo>) -> Vec<Port> {
         // keep only the `/dev/cu.*` twin.
         .filter(|p| !p.port_name.starts_with("/dev/tty."))
         .filter_map(|p| match p.port_type {
-            SerialPortType::UsbPort(usb) => Some(Port { name: p.port_name, usb }),
+            SerialPortType::UsbPort(usb) => Some(Port {
+                name: p.port_name,
+                usb,
+            }),
             _ => None,
         })
         .collect();
@@ -56,19 +59,37 @@ mod tests {
     use super::*;
 
     fn usb_info(vid: u16, pid: u16) -> UsbPortInfo {
-        UsbPortInfo { vid, pid, serial_number: None, manufacturer: None, product: None }
+        UsbPortInfo {
+            vid,
+            pid,
+            serial_number: None,
+            manufacturer: None,
+            product: None,
+        }
     }
 
     fn info(name: &str, port_type: SerialPortType) -> SerialPortInfo {
-        SerialPortInfo { port_name: name.into(), port_type }
+        SerialPortInfo {
+            port_name: name.into(),
+            port_type,
+        }
     }
 
     #[test]
     fn keeps_usb_callout_ports_and_lists_readers_first() {
         let found = usb_ports(vec![
-            info("/dev/cu.usbserial-1", SerialPortType::UsbPort(usb_info(0x1A86, 0x7523))),
-            info("/dev/tty.usbmodem101", SerialPortType::UsbPort(usb_info(ESPRESSIF_VID, USB_SERIAL_JTAG_PID))),
-            info("/dev/cu.usbmodem101", SerialPortType::UsbPort(usb_info(ESPRESSIF_VID, USB_SERIAL_JTAG_PID))),
+            info(
+                "/dev/cu.usbserial-1",
+                SerialPortType::UsbPort(usb_info(0x1A86, 0x7523)),
+            ),
+            info(
+                "/dev/tty.usbmodem101",
+                SerialPortType::UsbPort(usb_info(ESPRESSIF_VID, USB_SERIAL_JTAG_PID)),
+            ),
+            info(
+                "/dev/cu.usbmodem101",
+                SerialPortType::UsbPort(usb_info(ESPRESSIF_VID, USB_SERIAL_JTAG_PID)),
+            ),
             info("/dev/cu.Bluetooth-Incoming-Port", SerialPortType::Unknown),
         ]);
         let names: Vec<&str> = found.iter().map(|p| p.name.as_str()).collect();
@@ -80,7 +101,10 @@ mod tests {
     #[test]
     fn espressif_vendor_alone_is_not_a_reader() {
         // 303A:1002 is the ESP32-S2/S3 TinyUSB CDC ID, which a running app can present.
-        let port = Port { name: "/dev/ttyACM0".into(), usb: usb_info(ESPRESSIF_VID, 0x1002) };
+        let port = Port {
+            name: "/dev/ttyACM0".into(),
+            usb: usb_info(ESPRESSIF_VID, 0x1002),
+        };
         assert!(!port.is_reader());
         assert_eq!(port.usb_id(), "303A:1002");
     }
