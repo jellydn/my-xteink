@@ -837,16 +837,11 @@ pub const SCENES: &[Scene] = &[
     }),
     ("backup-list", |s| {
         demo_device(s);
-        let mut stock = demo_backup("AA:BB:CC:DD:EE:FF");
-        stock.manifest.created_unix = 1_797_579_200;
-        stock.manifest.firmware = Some("XTEINK stock Licorice 20261218".into());
-        stock.manifest.label = Some("as delivered".into());
-        stock.manifest.image = "x4-aabbccddeeff-20261218-073320-xteink-stock-licorice-20261218.bin".into();
         let mut old = demo_backup("AA:BB:CC:DD:EE:FF");
-        old.manifest.created_unix = 1_797_464_800;
+        old.manifest.created_unix = 1_797_436_000;
         old.manifest.firmware = None;
-        old.manifest.image = "x4-aabbccddeeff-1797464800.bin".into();
-        s.backups = Some(Some(vec![demo_backup("AA:BB:CC:DD:EE:FF"), stock, old]));
+        old.manifest.image = "x4-aabbccddeeff-1797436000.bin".into();
+        s.backups = Some(Some(vec![demo_backup("AA:BB:CC:DD:EE:FF"), demo_stock_backup("AA:BB:CC:DD:EE:FF"), old]));
     }),
     ("inky-downloading", |s| {
         demo_device(s);
@@ -897,14 +892,10 @@ pub const SCENES: &[Scene] = &[
     ("stock-mismatch", |s| {
         demo_stock(s);
         let firmware = s.install.take().unwrap();
-        let mut stock_backup = demo_backup("AA:BB:CC:DD:EE:FF");
+        let mut stock_backup = demo_stock_backup("AA:BB:CC:DD:EE:FF");
         // A backup of this X4 Classic, so the restore sheet it opens has no chip refusal.
         stock_backup.manifest.chip = "esp32s3".into();
         stock_backup.manifest.chip_revision = Some("v0.2".into());
-        // stock_backup() offers only a backup that does not boot CrossInk.
-        stock_backup.manifest.firmware = Some("XTEINK stock Licorice 20261218".into());
-        stock_backup.manifest.created_unix = 1_797_579_200;
-        stock_backup.manifest.image = "x4-aabbccddeeff-20261218-073320-xteink-stock-licorice-20261218.bin".into();
         let stock_backup = Some(stock_backup);
         s.stock_mismatch = Some((firmware, xteink_core::stock::Mismatch {
             change: xteink_core::firmware::Repartition {
@@ -1011,7 +1002,7 @@ pub const SCENES: &[Scene] = &[
             key: key.into(), name: name.into(), category: "Reader".into(), kind: "toggle".into(), value, options: Vec::new(), min: None, max: None,
         };
         let backup = SettingsBackup {
-            taken_at: 1_766_300_000,
+            taken_at: 1_797_836_000,
             status: s.web.as_ref().unwrap().status.clone(),
             settings: vec![setting("darkMode", "Dark Mode", 1.into()), setting("fontFamily", "Font Family", 2.into())],
             networks: vec!["Home".into(), "Office".into()],
@@ -1079,9 +1070,9 @@ fn demo_device(s: &mut State) {
 fn demo_setup() -> xteink_core::setup_backup::SetupBackup {
     let file = |path: &str, len: u64| xteink_core::setup_backup::CardFile { path: path.into(), len, sha256: String::new() };
     xteink_core::setup_backup::SetupBackup {
-        dir: "~/Library/Application Support/xteink-desktop/backups/setups/aabbccddeeff-1766300000".into(),
+        dir: "~/Library/Application Support/xteink-desktop/backups/setups/aabbccddeeff-1797836000".into(),
         manifest: xteink_core::setup_backup::Manifest {
-            created_unix: 1_766_300_000,
+            created_unix: 1_797_836_000,
             mac: "AA:BB:CC:DD:EE:FF".into(),
             flash: "flash.json".into(),
             settings: Some("settings.json".into()),
@@ -1125,7 +1116,7 @@ fn demo_backup(mac: &str) -> Backup {
         manifest: xteink_core::backup::Manifest {
             format: xteink_core::backup::MANIFEST_FORMAT,
             tool: "xteink-desktop 0.1.0".into(),
-            created_unix: 1_797_761_200,
+            created_unix: 1_797_732_400,
             chip: "esp32c3".into(),
             chip_revision: Some("v0.4".into()),
             mac: mac.into(),
@@ -1137,4 +1128,15 @@ fn demo_backup(mac: &str) -> Backup {
             label: None,
         },
     }
+}
+
+fn demo_stock_backup(mac: &str) -> Backup {
+    let stem = format!("x4-{}-20261218-073320-xteink-stock-licorice-20261218", mac.replace(':', "").to_lowercase());
+    let mut backup = demo_backup(mac);
+    backup.manifest_path = format!("/tmp/{stem}.json").into();
+    backup.manifest.created_unix = 1_797_550_400;
+    backup.manifest.image = format!("{stem}.bin");
+    backup.manifest.firmware = Some("XTEINK stock Licorice 20261218".into());
+    backup.manifest.label = Some("as delivered".into());
+    backup
 }
