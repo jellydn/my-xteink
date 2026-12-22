@@ -271,7 +271,7 @@ fn step_hint(choice: Choice, step: Step) -> &'static str {
             "Choose a StarDict dictionary folder, or download one with Download from Inky in the SD card section."
         }
         Step::SleepImage => {
-            "Choose any PNG or JPEG. The app makes a 480×800 BMP that fits the screen."
+            "Choose any PNG, JPEG or BMP. The app makes a 480×800 BMP that fits the screen."
         }
         Step::Wifi => match choice {
             Choice::CrossInk => {

@@ -427,8 +427,8 @@ fn plan_stock_dictionary(root: &Path, zip_path: &Path) -> Result<Install> {
     })
 }
 
-/// Any PNG or JPEG, converted to a 480×800 grayscale BMP. The image fits inside white borders,
-/// like CrossInk's own Fit mode for covers, so nothing is cut.
+/// Any PNG, JPEG or BMP, converted to a 480×800 grayscale BMP. The image fits inside white
+/// borders, like CrossInk's own Fit mode for covers, so nothing is cut.
 ///
 /// CrossInk gets an 8-bit BMP in its sleep folder. Stock gets a 24-bit BMP in `wallpaper`: its
 /// wallpaper list takes "JPG, PNG and BMP", and community guides report that stock shows
@@ -713,6 +713,26 @@ mod tests {
         touch(&unmatched.join("a.idx"), b"\0");
         touch(&unmatched.join("b.dict"), b"x");
         assert!(plan_dictionary(card.path(), &unmatched, Target::CrossInk).is_err());
+    }
+
+    #[test]
+    fn a_ready_480x800_bmp_keeps_every_pixel() {
+        // A wallpaper maker's output: a 24-bit 480×800 BMP with 1-pixel dithering, which must
+        // reach the card unchanged.
+        let src = tempfile::tempdir().unwrap();
+        let card = tempfile::tempdir().unwrap();
+        let dithered = image::GrayImage::from_fn(480, 800, |x, y| {
+            image::Luma([if (x + y) % 2 == 0 { 0 } else { 255 }])
+        });
+        let path = src.path().join("great-wave.bmp");
+        std::fs::write(&path, encode_bmp(&dithered, true)).unwrap();
+
+        let plan = plan_sleep_image(card.path(), &path, Target::CrossInk).unwrap();
+        assert_eq!(plan.files[0].0, "great-wave.bmp");
+        let Source::Bytes(bmp) = &plan.files[0].1 else {
+            panic!("a converted image")
+        };
+        assert_eq!(bmp, &encode_bmp(&dithered, false));
     }
 
     #[test]

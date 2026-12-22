@@ -16,7 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 # Sleep images: decode PNG/JPEG, scale to the panel. BMP output is written by hand.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 md-5 = "0.10"
 # Inky's catalog: HTTPS downloads and zip extraction. Inflate only; nothing is compressed here.
 ureq = "3"

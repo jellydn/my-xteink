@@ -418,9 +418,13 @@ what it will copy and waits for **Copy to card**.
      flattened. It goes to `/.dictionaries/<Name>/`, or to `/dictionaries/` when only that folder
      exists on the card, because the reader ignores `/dictionaries/` once `/.dictionaries/`
      exists. Pick it in **Settings > Reader > Dictionary**.
-   - **Add sleep image…**: choose a PNG or JPEG. The app converts it to a 480×800 8-bit grayscale
-     BMP that fits inside white borders, and saves it in `/.sleep/` (or `/sleep/` when only that
-     exists). Set **Settings > Display > Sleep Screen > Wallpaper** to **Custom**.
+   - **Add sleep image…**: choose a PNG, JPEG or BMP. The app converts it to a 480×800 8-bit
+     grayscale BMP that fits inside white borders, and saves it in `/.sleep/` (or `/sleep/` when
+     only that exists). An image that is already 480×800, such as a BMP from the
+     [PocketInk wallpaper maker](https://pocketink.io/tools/xteink-wallpaper-maker/), keeps
+     every pixel, so its dithering stays exact. CrossPoint's BMP reader (`lib/GfxRenderer/Bitmap.cpp`)
+     takes uncompressed 1, 2, 4, 8, 24 and 32-bit BMPs, so the 8-bit file suits CrossInk and
+     CrossPoint. Set **Settings > Display > Sleep Screen > Wallpaper** to **Custom**.
      480×800 is the portrait size of the 4.2" 800×480 panel that the X4, X4 Classic and X4 Pro
      share (CrossInk `platformio.ini` and user guide). The X3 (528×792) is not supported.
    - **Download from Inky…**: pick a package from the catalog that

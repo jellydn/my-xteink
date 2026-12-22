@@ -435,7 +435,10 @@ impl State {
         } else if kind == Kind::Dictionary {
             tx.open_file(options.filter("StarDict ZIP", &["zip"]), on_answer);
         } else {
-            tx.open_file(options.filter("Image", &["png", "jpg", "jpeg"]), on_answer);
+            tx.open_file(
+                options.filter("Image", &["png", "jpg", "jpeg", "bmp"]),
+                on_answer,
+            );
         }
     }
 
