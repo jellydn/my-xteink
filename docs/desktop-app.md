@@ -396,6 +396,12 @@ A stock X4 Classic or X4 Pro file that you choose with **Install from file…** 
 it has no CrossInk model name. The unofficial [XTEINK Firmware Archive](https://xtos-archive.notion.site/XTEINK-Firmware-Archive-43462351328781ddaf08e12e766f2def)
 lists more versions, but as encrypted `.xota` OTA packages. The app does not decrypt them.
 
+When you select a model, the app asks XTEINK's server once for that model's latest stock version.
+If it is not the version the app knows, a bar under the header says so. The known versions are
+the server's answers on 2026-12-25: V6.3.27 (X4), Licorice 20261124 (X4 Classic) and 26102901
+(X4 Pro). The server's version names follow no common order, so the app reports any other name as
+new. A failed check shows nothing; the Firmware section shows XTEINK's errors when you use it.
+
 ## Fonts, dictionaries and sleep images (Phase 4)
 
 These go on the reader's SD card, not into flash, so they need no backup. The app still shows
@@ -623,7 +629,7 @@ cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 Scenes: `detected`, `firmware-beta`, `firmware-no-model`, `confirm-no-backup`, `firmware-no-backup`, `setup-crossink`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `backup-list`, `confirm-restore`, `wrong-device`, `no-backup`,
 `confirm-install`, `confirm-stock`, `stock-mismatch`, `confirm-full-flash`, `confirm-repartition`,
 `pick-model`, `wrong-model`, `sd-card`, `sd-card-stock`, `confirm-stock-dictionary`, `inky-catalog`, `inky-downloading`, `sd-copying`, `confirm-dictionary`, `wifi`,
-`confirm-settings-restore`, `confirm-wifi`, `update-available`, `update-check-failed`, `update-installed`.
+`confirm-settings-restore`, `confirm-wifi`, `update-available`, `update-check-failed`, `update-installed`, `stock-newer`.
 
 To test the port list as a device is plugged in and unplugged, keep the window visible on an
 unlocked screen. Rune still runs the 2-second port check while the window is covered, minimised

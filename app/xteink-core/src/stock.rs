@@ -29,6 +29,23 @@ pub struct Release {
     pub url: String,
 }
 
+/// The version XTEINK's server offered for each model when this app was released. The names
+/// follow no common order (the X4 Classic's version code is 0), so another name means XTEINK
+/// published another package.
+fn known_version(model: Model) -> &'static str {
+    match model {
+        Model::X4 => "V6.3.27",
+        Model::X4Classic => "Licorice 20261124",
+        Model::X4Pro => "26102901",
+    }
+}
+
+/// The version this app knows for `release`'s model, when `release` is another one.
+pub fn newer_than_known(release: &Release) -> Option<&'static str> {
+    let known = known_version(release.model);
+    (release.version != known).then_some(known)
+}
+
 /// XTEINK's `model_code` for each reader.
 fn model_code(model: Model) -> &'static str {
     match model {
@@ -364,5 +381,28 @@ mod tests {
         assert!(parse_latest(Model::X4Pro, body).is_err());
         let empty = br#"{"data":{"model":{"model_code":"ESP32C3"},"items":[]}}"#;
         assert!(parse_latest(Model::X4, empty).is_err());
+    }
+
+    /// XTEINK's answers on 2026-12-25, shortened. A mistyped known version would show the
+    /// "newer stock" notice to every user of that model.
+    #[test]
+    fn current_server_versions_are_the_known_ones() {
+        let answers = [
+            (Model::X4, "ESP32C3", "V6.3.27"),
+            (Model::X4Classic, "ESP32S3_X4_CLA", "Licorice 20261124"),
+            (Model::X4Pro, "ESP32S3_X4_TL", "26102901"),
+        ];
+        for (model, code, version) in answers {
+            let body = format!(
+                r#"{{"data":{{"model":{{"model_code":"{code}"}},"items":[{{"version":"{version}","download_url":"https://fw.cdn-xteink.com/x.bin"}}]}}}}"#
+            );
+            let release = parse_latest(model, body.as_bytes()).unwrap();
+            assert_eq!(newer_than_known(&release), None, "{version}");
+            let next = Release {
+                version: format!("{version}1"),
+                ..release
+            };
+            assert_eq!(newer_than_known(&next), Some(version));
+        }
     }
 }
