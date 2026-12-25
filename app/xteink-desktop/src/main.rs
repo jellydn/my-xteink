@@ -104,8 +104,8 @@ pub struct State {
     update: Option<Update>,
     /// The update is in place of the old app and runs after a restart.
     updated: bool,
-    /// The model the stock version check last ran for, so a model is not asked for on every
-    /// frame.
+    /// The model the stock version check last ran for. The check runs again only when the
+    /// selected model changes.
     stock_checked: Option<Model>,
     /// A stock release on XTEINK's server that differs from the version this app knows, with
     /// that version.
@@ -888,7 +888,7 @@ impl State {
     }
 
     /// Asks XTEINK for the selected model's stock version on a thread of its own, like
-    /// [`Self::check_for_updates`], once for each model the user selects.
+    /// [`Self::check_for_updates`], when the selected model changes.
     fn check_stock_version(&mut self) {
         let Some(model) = self.model.filter(|&m| self.stock_checked != Some(m)) else {
             return;
