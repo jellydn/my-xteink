@@ -400,9 +400,33 @@ mod tests {
         }];
         assert!(super::plan(books(), keep.clone(), login("s"), &unsaved, &now).is_err());
         assert!(super::plan(books(), keep, login("s"), &[], &now).is_err());
-        // A reader still on the CrossPoint type is reported by the read-back.
-        let differ = differences(&plan, &saved, &now).join("; ");
-        assert!(differ.contains("koServerType"), "{differ}");
+        // After apply the reader kept every value except the server type, which is still
+        // CrossPoint: the read-back must name that one key.
+        let mut applied = now.clone();
+        for (key, value) in [
+            (
+                "koServerUrl",
+                json!("https://books.example.com/api/v1/koreader"),
+            ),
+            ("koUsername", json!("s")),
+            ("koMatchMethod", json!(1)),
+        ] {
+            applied.iter_mut().find(|s| s.key == key).unwrap().value = value;
+        }
+        let written = [OpdsServer {
+            username: "X4c".into(),
+            ..saved[0].clone()
+        }];
+        assert_eq!(
+            differences(&plan, &written, &applied),
+            vec!["koServerType is 0".to_string()]
+        );
+        applied
+            .iter_mut()
+            .find(|s| s.key == "koServerType")
+            .unwrap()
+            .value = json!(1);
+        assert!(differences(&plan, &written, &applied).is_empty());
     }
 
     #[test]
