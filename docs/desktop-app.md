@@ -219,8 +219,10 @@ Limits:
 - KOSync carries progress only. Highlights and reading sessions do not go to BookOrbit this way.
 - Rewriting a book, for example with **Optimize EPUB**, changes its file hash, so BookOrbit no
   longer finds it. Download the original EPUB from the catalog.
-- Not yet tested on a reader. The endpoints come from the CrossInk 2.1.0 RC-2 and CrossPoint 2.1.0
-  web server documentation and source, and the step was checked against a local mock of them.
+- Tested on the X4 Classic with CrossInk 2.1.0 RC-2 on 2026-12-26: the write read back with no
+  differences, the existing catalog kept its name and saved password, and **Sync Book** on the
+  reader synced with BookOrbit, which then listed the reader as a second device at the same page.
+  The write ran through the step's code, not by clicking the form. Not tested on CrossPoint.
 
 ## Whole setup backup
 
