@@ -303,10 +303,10 @@ fn step_hint(choice: Choice, step: Step) -> &'static str {
             "Downloads the latest official release for your model from GitHub, then shows the install sheet. Read chip info and choose the model first. Skip if the reader already runs it."
         }
         Step::Fonts if stock => {
-            "On the reader, open USB Mode and choose its card. Then choose a folder of .ttf or .otf files."
+            "On the reader, open USB Mode and choose its card. Then choose a folder of .ttf or .otf files, or download fonts with Download from ebook-fonts in the SD card section."
         }
         Step::Fonts => {
-            "On the reader, open File Transfer > USB Drive and choose its card. Then choose one font family folder."
+            "On the reader, open File Transfer > USB Drive and choose its card. Then choose one font family folder, or download fonts with Download from Inky or Download from ebook-fonts in the SD card section."
         }
         Step::Dictionary if stock => {
             "Choose the StarDict dictionary ZIP as downloaded. The reader imports it."
