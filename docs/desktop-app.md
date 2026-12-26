@@ -546,6 +546,11 @@ what it will copy and waits for **Copy to card**.
      copies the families one after another and reads back every file. When one fails, the
      message names it and the families copied before it.
 
+     <p>
+       <img src="images/app-ebook-fonts.png" alt="The ebook-fonts sheet with Core and Extra tabs and two families ticked" width="300">
+       <img src="images/app-ebook-fonts-confirm.png" alt="One confirmation sheet for three families, one of which replaces an installed family" width="300">
+     </p>
+
 3. Each file is written under a `.part` name, renamed, then read back and compared by SHA-256.
    When a font family or dictionary replaces one with the same name, the old files that the new
    set does not have are then deleted, so an old `.cpfont` cannot sit beside new `.ttf` files.
