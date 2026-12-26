@@ -161,6 +161,12 @@ catalog and progress sync server. It uses only what the firmware has built in, w
 BookOrbit's OPDS feed and its KOReader-compatible sync (KOSync). Skip it if you do not use
 BookOrbit.
 
+<p>
+  <img src="images/app-reading-sync.png" alt="The BookOrbit step with the server address and the OPDS and sync logins" width="300">
+  <img src="images/app-reading-sync-sheet.png" alt="The confirmation sheet that lists what the step writes to the reader" width="300">
+  <img src="images/app-reading-sync-done.png" alt="The step done, with the short test to run on the reader" width="300">
+</p>
+
 1. Connect to the reader in the **Wi-Fi and settings** section. The step uses the same
    connection.
 2. Type the BookOrbit address, such as `books.example.com`. The app adds `https://` and
