@@ -101,7 +101,17 @@ pub fn latest(api: &str, current: &str) -> Result<Option<Update>> {
     parse_latest(current, &body)
 }
 
-fn get(url: &str, limit: u64) -> std::result::Result<Vec<u8>, ureq::Error> {
+/// GitHub answers 403 or 429 when a network has used up its 60 unauthenticated API calls for
+/// the hour. Update checks and the ebook-fonts list share that limit.
+pub const GITHUB_LIMIT: &str =
+    "GitHub limits API calls from one network to 60 an hour; try again later.";
+
+/// Whether an error text from a GitHub API call is GitHub's hourly limit.
+pub fn is_github_limit(error: &str) -> bool {
+    error.contains("403") || error.contains("429")
+}
+
+pub(crate) fn get(url: &str, limit: u64) -> std::result::Result<Vec<u8>, ureq::Error> {
     ureq::get(url)
         .call()
         .and_then(|mut r| r.body_mut().with_config().limit(limit).read_to_vec())

@@ -62,7 +62,8 @@ below). An update replaces the installed app; your backups stay in their folder.
 
 At start, the app asks GitHub for this repository's latest release. It says nothing when it has
 the latest version. When the check fails, a red line at the bottom says why, such as no internet
-connection or GitHub's limit of 60 update checks an hour from one network (HTTP 403). That line
+connection or GitHub's limit of 60 API calls an hour from one network (HTTP 403 or 429), which
+update checks share with **Download from ebook-fonts…**. That line
 does not replace another message. **Check for updates** in the header asks again and shows
 the answer. When a newer release exists, a bar under the header shows its version, **What's
 new** (opens the release page) and **Install update**:
@@ -521,6 +522,30 @@ what it will copy and waits for **Copy to card**.
      **Copy to card**. The files come from
      [uxjulia/crossink-assets](https://github.com/uxjulia/crossink-assets). That repository
      has no license file. The catalog has no checksums, and its sizes can be stale.
+   - **Download from ebook-fonts…**: pick font families from the latest release of Nico
+     Verbruggen's [ebook-fonts](https://github.com/nicoverbruggen/ebook-fonts) (Open Font
+     License; NV Adelph uses the OFL-based OIFL). The sheet has a **Core** tab (9 families in
+     release v2026.08.05) and an **Extra** tab (35), from the release's `manifest.json`. Tick
+     families and click **Download selected**.
+     Each release has four sets, each as a Core and an Extra zip. The app uses the
+     `crosspoint-*` set on CrossInk / CrossPoint: prebuilt `.cpfont` packs, sizes 12 to 18,
+     one folder per family, so they load on every model and go to `/.fonts/<Family>/`. On
+     stock it uses the `other-*` set, the "NV" TrueType files, which go side by side into
+     `/fonts/` on the X4 Classic and X4 Pro; on stock the button stays off until **Model** is
+     one of them. It does not use the Kobo `kobo-*` ("KF") or `relaxed-*` sets.
+     Reading the release is one GitHub API call. The result is kept until the app quits, and a
+     403 or 429 says to try again later, as the update check does. The manifest and zips come
+     from release download URLs, which do not count against that limit. GitHub states a
+     SHA-256 for every release asset; the app refuses the manifest or a zip whose hash differs,
+     then checks each file's CRC-32 as for Inky. That catches a damaged or cut download, not a
+     release that its owner replaced. Only the picked families are unpacked to a temporary
+     folder, and a picked family missing from the zip stops the download.
+     Then each family is planned like **Add font…**, and one confirmation sheet lists them all
+     with their folders. A family that is already on the card shows **Replaces the installed
+     family …**, and its old files are deleted after the new ones verify. **Copy to card**
+     copies the families one after another and reads back every file. When one fails, the
+     message names it and the families copied before it.
+
 3. Each file is written under a `.part` name, renamed, then read back and compared by SHA-256.
    When a font family or dictionary replaces one with the same name, the old files that the new
    set does not have are then deleted, so an old `.cpfont` cannot sit beside new `.ttf` files.
@@ -550,6 +575,7 @@ Stock reads other folders and formats:
 | Dictionary | Unzipped StarDict folder | **The StarDict ZIP as downloaded**, in `/dictionaries/`. The app checks that it holds a StarDict `.ifo` and a `.dict` or `.dict.dz`, and copies it unchanged |
 | Sleep image | 8-bit BMP in `/.sleep/` | 24-bit 480×800 BMP in `/wallpaper/` |
 | Inky catalog | Yes | Off: its packages are CrossInk formats |
+| ebook-fonts | `.cpfont` packs (`crosspoint-*` set), every model | NV `.ttf` files (`other-*` set), X4 Classic and X4 Pro |
 
 After the copy, eject the drive and exit USB mode. Then, on the reader:
 
@@ -686,7 +712,7 @@ device MAC, your Wi-Fi credentials and other settings, and may hold book data.
 
 | Crate | Role |
 | --- | --- |
-| `xteink-core` | No UI. `ports`: USB serial scan and VID/PID match. `device`: espflash session (info, read, write, device-side MD5). `backup`: manifest, verification, restore target check, flashing guard. `firmware`: OTA install. `stock`: XTEINK stock image download and app extraction. `catalog`: Inky downloads. `sdcard`: font, dictionary and sleep-image installs. `web`: CrossInk over Wi-Fi. `reading_sync`: BookOrbit as the OPDS catalog and sync server. `setup`: guided setup steps. `setup_backup`: whole-setup backup. `update`: the app's own updates. |
+| `xteink-core` | No UI. `ports`: USB serial scan and VID/PID match. `device`: espflash session (info, read, write, device-side MD5). `backup`: manifest, verification, restore target check, flashing guard. `firmware`: OTA install. `stock`: XTEINK stock image download and app extraction. `catalog`: Inky downloads. `ebook_fonts`: ebook-fonts releases. `sdcard`: font, dictionary and sleep-image installs. `web`: CrossInk over Wi-Fi. `reading_sync`: BookOrbit as the OPDS catalog and sync server. `setup`: guided setup steps. `setup_backup`: whole-setup backup. `update`: the app's own updates. |
 | `xteink-desktop` | Rune window. Device work runs on a worker thread and reports progress to the UI thread. |
 
 ## Check the UI without a device
@@ -702,7 +728,7 @@ cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 
 Scenes: `detected`, `firmware-beta`, `firmware-no-model`, `confirm-no-backup`, `firmware-no-backup`, `setup-crossink`, `setup-reading-sync`, `confirm-reading-sync`, `reading-sync-done`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `backup-list`, `confirm-restore`, `wrong-device`, `no-backup`,
 `confirm-install`, `confirm-stock`, `stock-mismatch`, `confirm-full-flash`, `confirm-repartition`,
-`pick-model`, `wrong-model`, `sd-card`, `sd-card-stock`, `confirm-stock-dictionary`, `inky-catalog`, `inky-downloading`, `sd-copying`, `confirm-dictionary`, `wifi`,
+`pick-model`, `wrong-model`, `sd-card`, `sd-card-stock`, `confirm-stock-dictionary`, `inky-catalog`, `inky-downloading`, `ebook-fonts`, `ebook-fonts-stock`, `ebook-fonts-limit`, `confirm-ebook-fonts`, `sd-copying`, `confirm-dictionary`, `wifi`,
 `confirm-settings-restore`, `confirm-wifi`, `update-available`, `update-check-failed`, `update-installed`, `stock-newer`.
 
 To test the port list as a device is plugged in and unplugged, keep the window visible on an

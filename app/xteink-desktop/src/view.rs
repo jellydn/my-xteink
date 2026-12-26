@@ -126,7 +126,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .map(|chosen| full_flash_sheet(s, chosen, p)),
         )
         .children(s.catalog.as_ref().map(|open| catalog_sheet(s, open, p)))
-        .children(s.sd_install.as_ref().map(|plan| sd_sheet(s, plan, p)))
+        .children(s.fonts.as_ref().map(|open| fonts_sheet(s, open, p)))
+        .children((!s.sd_install.is_empty()).then(|| sd_sheet(s, &s.sd_install, p)))
         .children(
             s.settings_restore
                 .as_ref()
@@ -654,6 +655,31 @@ fn sd_card(s: &State, p: Paint) -> El {
             .font(type_::LABEL)
             .color(p.t.text_secondary),
         );
+    let ebook = row()
+        .key("sd-ebook-fonts")
+        .gap(space::S2)
+        .center_y()
+        .child(button(
+            p,
+            "ebook-fonts",
+            "Download from ebook-fonts…",
+            Kind::Plain,
+            // Stock refuses the fonts on the X4, so the download would be wasted.
+            ready && (!stock || matches!(s.card_model, Some(Model::X4Classic | Model::X4Pro))),
+            |s: &mut State, _| {
+                s.guided = None;
+                s.open_fonts()
+            },
+        ))
+        .child(
+            text(if stock {
+                "NV .ttf fonts, for the X4 Classic and X4 Pro"
+            } else {
+                "Nico Verbruggen's e-reader fonts (OFL) from GitHub"
+            })
+            .font(type_::LABEL)
+            .color(p.t.text_secondary),
+        );
     card(p, "sd", "SD card: fonts, dictionaries, sleep images")
         .child(line)
         .children(s.card.is_some().then_some(firmware))
@@ -668,6 +694,7 @@ fn sd_card(s: &State, p: Paint) -> El {
         }))
         .child(actions)
         .child(inky)
+        .child(ebook)
 }
 
 /// Inky's packages in three tabs. A click downloads to a temporary folder; the copy sheet
@@ -783,8 +810,244 @@ fn catalog_sheet(s: &State, open: &crate::Catalog, p: Paint) -> El {
                     .child(text("Close").font(type_::LABEL).color(p.t.text).a11y_hidden()))))
 }
 
-fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
+/// The families of the latest ebook-fonts release, in Core and Extra tabs, with a checkbox each.
+/// Download fills a temporary folder; the copy sheet that follows is the only way onto the card.
+fn fonts_sheet(s: &State, open: &crate::FontSheet, p: Paint) -> El {
+    use xteink_core::ebook_fonts::Collection as Set;
+    let release = s.fonts_release.as_ref();
+    let tabs = Set::ALL.map(|c| {
+        let on = open.tab == c;
+        let count = release.map_or(0, |r| {
+            r.families.iter().filter(|f| f.collection == c).count()
+        });
+        let label = if count == 0 {
+            c.name().to_string()
+        } else {
+            format!("{} ({count})", c.name())
+        };
+        el().key(format!("fonts-tab-{}", c.name()))
+            .role("tab")
+            .label(label.clone())
+            .checked(on)
+            .focusable(true)
+            .h(28.0)
+            .px(space::S3)
+            .center()
+            .radius(radius::MD)
+            .fill(if on {
+                p.accent.alpha(0.16)
+            } else {
+                p.t.control_track
+            })
+            .hover(p.t.hover)
+            .on_press(move |s: &mut State| {
+                if let Some(sheet) = &mut s.fonts {
+                    sheet.tab = c
+                }
+            })
+            .child(
+                text(label)
+                    .font(type_::LABEL)
+                    .color(if on { p.t.text } else { p.t.text_secondary })
+                    .a11y_hidden(),
+            )
+    });
+    let rows: Vec<El> = match (release, &open.error) {
+        (_, Some(why)) => vec![
+            text(why.clone())
+                .key("fonts-error")
+                .w_full()
+                .wrap()
+                .font(type_::BODY)
+                .color(p.danger),
+        ],
+        (None, None) => vec![
+            text("Loading…")
+                .key("fonts-loading")
+                .font(type_::BODY)
+                .color(p.t.text_secondary),
+        ],
+        (Some(release), None) => release
+            .families
+            .iter()
+            .filter(|f| f.collection == open.tab)
+            .map(|family| {
+                let on = open.picked.contains(&family.name);
+                let name = family.name.clone();
+                row()
+                    .key(format!("font-{name}"))
+                    .role("checkbox")
+                    .label(name.clone())
+                    .checked(on)
+                    .focusable(true)
+                    .w_full()
+                    .h(34.0)
+                    .px(space::S2)
+                    .gap(space::S2)
+                    .center_y()
+                    .radius(radius::MD)
+                    .fill(if on {
+                        p.accent.alpha(0.16)
+                    } else {
+                        p.t.control_track
+                    })
+                    .hover(p.t.hover)
+                    .press(p.t.press)
+                    .on_press(move |s: &mut State| s.toggle_font(&name))
+                    .child(
+                        el().w(16.0)
+                            .h(16.0)
+                            .center()
+                            .radius(radius::SM)
+                            .fill(if on { p.accent } else { p.t.card })
+                            .border(1.0, if on { p.accent } else { p.t.card_border })
+                            .children(on.then(|| {
+                                text("✓")
+                                    .font(type_::LABEL)
+                                    .color(Color::WHITE)
+                                    .a11y_hidden()
+                            })),
+                    )
+                    .child(
+                        text(family.name.clone())
+                            .font(type_::BODY)
+                            .color(p.t.text)
+                            .a11y_hidden(),
+                    )
+            })
+            .collect(),
+    };
+    let set = match s.card_target {
+        Some(Target::Stock) => {
+            "The NV TrueType files, for stock firmware on the X4 Classic and X4 Pro. They go side by side into fonts/ on the card."
+        }
+        _ => {
+            ".cpfont packs, sizes 12 to 18, from the release's CrossPoint set. They work on every model. Each family goes to .fonts/<family>."
+        }
+    };
+    let about = match open.tab {
+        Set::Core => {
+            "Core: Nico's favourites, each with four complete styles and wide glyph coverage."
+        }
+        Set::Extra => "Extra: more fonts to try. A few have fewer than four styles.",
+    };
+    let footer = match (release, open.picked.len()) {
+        (None, _) => {
+            "Lists the latest release of github.com/nicoverbruggen/ebook-fonts.".to_string()
+        }
+        (Some(r), 0) => format!(
+            "Release {} of github.com/nicoverbruggen/ebook-fonts, Open Font License. Choose families; they download to a temporary folder, and the copy to the card asks first.",
+            r.tag
+        ),
+        (Some(r), n) => format!(
+            "Release {} of github.com/nicoverbruggen/ebook-fonts, Open Font License. {n} selected; they download to a temporary folder, and the copy to the card asks first.",
+            r.tag
+        ),
+    };
+    let cancel = |s: &mut State| s.fonts = None;
+    let download = button(
+        p,
+        "fonts-download",
+        "Download selected",
+        Kind::Primary,
+        release.is_some() && !open.picked.is_empty() && s.busy.is_none(),
+        |s: &mut State, _| s.download_fonts(),
+    );
+    el().key("backdrop")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(Color::BLACK.alpha(0.4))
+        .child(
+            col()
+                .key("fonts")
+                .role("dialog")
+                .label("ebook-fonts")
+                .modal(true, cancel)
+                .w(480.0)
+                .h(640.0)
+                .padding(space::S6)
+                .gap(space::S3)
+                .fill(p.t.card)
+                .radius(radius::LG)
+                .border(1.0, p.t.card_border)
+                .child(
+                    text("Download from ebook-fonts")
+                        .font(type_::TITLE)
+                        .color(p.t.text),
+                )
+                .child(
+                    text(set)
+                        .w_full()
+                        .wrap()
+                        .font(type_::BODY)
+                        .color(p.t.text_secondary),
+                )
+                .child(
+                    row()
+                        .role("tablist")
+                        .label("Collection")
+                        .gap(space::S2)
+                        .children(tabs),
+                )
+                .child(
+                    text(about)
+                        .w_full()
+                        .wrap()
+                        .font(type_::LABEL)
+                        .color(p.t.text_secondary),
+                )
+                .child(
+                    col()
+                        .key("families")
+                        .w_full()
+                        .grow(1.0)
+                        .gap(space::S1)
+                        .scroll(ScrollSpec::default())
+                        .children(rows),
+                )
+                .child(
+                    text(footer)
+                        .w_full()
+                        .wrap()
+                        .font(type_::LABEL)
+                        .color(p.t.text_secondary),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .gap(space::S2)
+                        .child(
+                            el().key("fonts-close")
+                                .role("button")
+                                .label("Close")
+                                .focusable(true)
+                                .h(30.0)
+                                .px(space::S3)
+                                .center()
+                                .radius(radius::MD)
+                                .fill(p.t.control_track)
+                                .hover(p.t.hover)
+                                .press(p.t.press)
+                                .on_press(cancel)
+                                .child(
+                                    text("Close")
+                                        .font(type_::LABEL)
+                                        .color(p.t.text)
+                                        .a11y_hidden(),
+                                ),
+                        )
+                        .child(download),
+                ),
+        )
+}
+
+/// The confirmation for one install, or for several font families picked from ebook-fonts.
+fn sd_sheet(s: &State, plans: &[xteink_core::sdcard::Install], p: Paint) -> El {
     use xteink_core::sdcard::Kind as Sd;
+    let plan = &plans[0];
     let card = s
         .card
         .as_ref()
@@ -814,27 +1077,57 @@ fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
             "Then eject the drive, exit USB mode, open the reader's wallpapers and tap the picture to use it as the lock screen."
         }
     };
-    let names: Vec<&str> = plan.files.iter().map(|(name, _)| name.as_str()).collect();
-    let replaces = match (&plan.replaces, plan.kind) {
-        (None, _) => String::new(),
-        (Some(old), _) if !plan.owns_folder() => format!("\n\nThis replaces {old}."),
-        (Some(old), _) => format!(
-            "\n\nThis replaces {old}. Its files that the new set does not have are deleted."
-        ),
-    };
-    let body = format!(
-        "This copies the {what} {} ({}, {}) to {}/{} on the card.\n\n{}{replaces}\n\nEach file is read back and checked. {after}",
-        plan.name,
-        if names.len() == 1 {
+    let files = |n: usize| {
+        if n == 1 {
             "1 file".to_string()
         } else {
-            format!("{} files", names.len())
-        },
-        mib(plan.bytes()),
-        card,
-        plan.dest.display(),
-        names.join(", ")
-    );
+            format!("{n} files")
+        }
+    };
+    let body = if let [plan] = plans {
+        let names: Vec<&str> = plan.files.iter().map(|(name, _)| name.as_str()).collect();
+        let replaces = match &plan.replaces {
+            None => String::new(),
+            Some(old) if !plan.owns_folder() => format!("\n\nThis replaces {old}."),
+            Some(old) => format!(
+                "\n\nThis replaces {old}. Its files that the new set does not have are deleted."
+            ),
+        };
+        format!(
+            "This copies the {what} {} ({}, {}) to {}/{} on the card.\n\n{}{replaces}\n\nEach file is read back and checked. {after}",
+            plan.name,
+            files(names.len()),
+            mib(plan.bytes()),
+            card,
+            plan.dest.display(),
+            names.join(", ")
+        )
+    } else {
+        let lines: Vec<String> = plans
+            .iter()
+            .map(|plan| {
+                let replaces = match &plan.replaces {
+                    None => String::new(),
+                    Some(old) if !plan.owns_folder() => format!(" Replaces {old}."),
+                    Some(old) => format!(
+                        " Replaces {old}; its files that the new set does not have are deleted."
+                    ),
+                };
+                format!(
+                    "• {} → {} ({}, {}).{replaces}",
+                    plan.name,
+                    plan.dest.display(),
+                    files(plan.files.len()),
+                    mib(plan.bytes())
+                )
+            })
+            .collect();
+        format!(
+            "This copies {} font families to {card}:\n\n{}\n\nEach file is read back and checked. {after}",
+            plans.len(),
+            lines.join("\n")
+        )
+    };
     let copy = button(
         p,
         "confirm-copy",
@@ -844,7 +1137,7 @@ fn sd_sheet(s: &State, plan: &xteink_core::sdcard::Install, p: Paint) -> El {
         |s: &mut State, _| s.sd_install_confirmed(),
     );
     sheet(p, "Copy to the reader's SD card?", body, None, copy, |s| {
-        s.sd_install = None
+        s.sd_install.clear()
     })
 }
 
@@ -1956,6 +2249,50 @@ pub(crate) fn mib(bytes: u64) -> String {
     }
 }
 
+/// The families of ebook-fonts release v2026.08.05, as its manifest lists them.
+fn demo_fonts() -> xteink_core::ebook_fonts::Release {
+    let core = [
+        "Libron",
+        "Sourcerer",
+        "Cartisse",
+        "NV Charis",
+        "NV Garamond",
+        "NV Jost",
+        "NV Bitter",
+        "NV Legible Next",
+        "NV Palatium",
+    ];
+    let extra = [
+        "Readerly",
+        "NV Adelph",
+        "NV Alegreya",
+        "NV Alizar",
+        "NV Basker",
+        "NV Cardo",
+        "NV Castoro",
+        "NV Gentium",
+        "NV Georsio",
+        "NV Literata",
+        "NV Newsreader",
+        "NV Publica",
+    ];
+    let list = |names: &[&str]| {
+        names
+            .iter()
+            .map(|n| serde_json::json!({ "family": n, "files": [format!("{}-Regular.ttf", n.replace(' ', "_"))] }))
+            .collect::<Vec<_>>()
+    };
+    let manifest = serde_json::json!({ "collections": [
+        { "name": "core", "fonts": list(&core) },
+        { "name": "extra", "fonts": list(&extra) },
+    ]});
+    xteink_core::ebook_fonts::parse(
+        br#"{"tag_name":"v2026.08.05","assets":[]}"#,
+        manifest.to_string().as_bytes(),
+    )
+    .expect("demo release")
+}
+
 type Scene = (&'static str, fn(&mut State));
 
 /// Headless snapshot states with made-up port and device data.
@@ -2237,7 +2574,7 @@ pub const SCENES: &[Scene] = &[
         demo_device(s);
         s.card = Some("/Volumes/X4C".into());
         s.card_target = Some(Target::Stock);
-        s.sd_install = Some(xteink_core::sdcard::Install {
+        s.sd_install = vec![xteink_core::sdcard::Install {
             kind: xteink_core::sdcard::Kind::Dictionary,
             name: "wikdict-en-vi.zip".into(),
             dest: "dictionaries".into(),
@@ -2247,7 +2584,7 @@ pub const SCENES: &[Scene] = &[
             )],
             replaces: None,
             target: Target::Stock,
-        });
+        }];
     }),
     ("inky-catalog", |s| {
         demo_device(s);
@@ -2266,11 +2603,69 @@ pub const SCENES: &[Scene] = &[
             ),
         });
     }),
+    ("ebook-fonts", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        s.card_target = Some(Target::CrossInk);
+        s.fonts_release = Some(demo_fonts());
+        s.fonts = Some(crate::FontSheet {
+            tab: xteink_core::ebook_fonts::Collection::Core,
+            picked: vec!["Libron".into(), "NV Charis".into()],
+            error: None,
+        });
+    }),
+    ("ebook-fonts-stock", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        s.card_target = Some(Target::Stock);
+        s.card_model = Some(Model::X4Classic);
+        s.fonts_release = Some(demo_fonts());
+        s.fonts = Some(crate::FontSheet {
+            tab: xteink_core::ebook_fonts::Collection::Extra,
+            picked: vec!["NV Alegreya".into()],
+            error: None,
+        });
+    }),
+    ("ebook-fonts-limit", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        s.card_target = Some(Target::CrossInk);
+        s.fonts = Some(crate::FontSheet {
+            tab: xteink_core::ebook_fonts::Collection::Core,
+            picked: Vec::new(),
+            error: Some(format!(
+                "Cannot read the latest ebook-fonts release: http status: 403. {}",
+                xteink_core::update::GITHUB_LIMIT
+            )),
+        });
+    }),
+    ("confirm-ebook-fonts", |s| {
+        demo_device(s);
+        s.card = Some("/Volumes/X4C".into());
+        s.card_target = Some(Target::CrossInk);
+        s.sd_install = ["Libron", "NV Charis", "Sourcerer"]
+            .map(|name| xteink_core::sdcard::Install {
+                kind: xteink_core::sdcard::Kind::Font,
+                name: name.into(),
+                dest: std::path::Path::new(".fonts").join(name),
+                files: [12, 14, 16, 18]
+                    .map(|size| {
+                        (
+                            format!("{name}_{size}.cpfont"),
+                            xteink_core::sdcard::Source::Bytes(vec![0; 400 << 10]),
+                        )
+                    })
+                    .into(),
+                replaces: (name == "Libron").then(|| "the installed family .fonts/Libron".into()),
+                target: Target::CrossInk,
+            })
+            .into();
+    }),
     ("confirm-dictionary", |s| {
         demo_device(s);
         s.card = Some("/Volumes/X4C".into());
         s.card_target = Some(Target::CrossInk);
-        s.sd_install = Some(xteink_core::sdcard::Install {
+        s.sd_install = vec![xteink_core::sdcard::Install {
             kind: xteink_core::sdcard::Kind::Dictionary,
             name: "Webster1913".into(),
             dest: ".dictionaries/Webster1913".into(),
@@ -2284,7 +2679,7 @@ pub const SCENES: &[Scene] = &[
                 .into(),
             replaces: Some("the installed dictionary .dictionaries/Webster1913".into()),
             target: Target::CrossInk,
-        });
+        }];
     }),
     ("wifi", |s| demo_web(s)),
     ("confirm-settings-restore", |s| {

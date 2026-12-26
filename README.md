@@ -47,7 +47,8 @@ What it does:
   Stable or Beta (RC) channel and your model, check the version and date, then download and
   install it. A file you choose works too. The backup is recommended; **Install without
   backup…** skips it after a danger confirmation.
-- **SD card and Wi-Fi.** Fonts and dictionaries from Inky's catalog, with download and copy
+- **SD card and Wi-Fi.** Fonts and dictionaries from Inky's catalog, font families from
+  [ebook-fonts](https://github.com/nicoverbruggen/ebook-fonts) releases, with download and copy
   progress, sleep images scaled to the panel, and CrossInk's saved networks and settings over
   Wi-Fi.
 

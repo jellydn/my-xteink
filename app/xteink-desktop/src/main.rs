@@ -18,6 +18,7 @@ use rune::{App, AppSpec, FileDialogOptions, TextEdit, Tx, WakeKey, Waker};
 use xteink_core::backup::{self, Backup, Safety};
 use xteink_core::catalog::{self, Collection, Package};
 use xteink_core::device::{Device, DeviceInfo, Model, Progress};
+use xteink_core::ebook_fonts::{self, Release};
 use xteink_core::firmware::{self, Firmware, TableChoice};
 use xteink_core::ports::{self, Port};
 use xteink_core::reading_sync;
@@ -72,10 +73,16 @@ pub struct State {
     /// the card. A wrong choice cannot write a font the reader rejects silently: each model's
     /// font rule is checked by the plan, and the user sees the plan before anything is copied.
     card_model: Option<Model>,
-    /// A font, dictionary or sleep image copy that waits for the user to confirm it.
-    sd_install: Option<Install>,
+    /// Font, dictionary or sleep image copies that wait for the user to confirm them on one
+    /// sheet. Several only for font families picked from ebook-fonts.
+    sd_install: Vec<Install>,
     /// The open Inky catalog sheet.
     catalog: Option<Catalog>,
+    /// The open ebook-fonts sheet.
+    fonts: Option<FontSheet>,
+    /// The ebook-fonts release read this session. It is kept after the sheet closes, because
+    /// each read is one of the 60 GitHub API calls a network may make in an hour.
+    fonts_release: Option<Release>,
     /// The reader's address for CrossInk's web API, and the Wi-Fi form.
     host: TextEdit,
     ssid: TextEdit,
@@ -130,6 +137,14 @@ pub struct Catalog {
     collection: Collection,
     /// `None` while the list loads.
     packages: Option<Result<Vec<Package>, String>>,
+}
+
+pub struct FontSheet {
+    tab: ebook_fonts::Collection,
+    /// The family names the user ticked, in the order ticked.
+    picked: Vec<String>,
+    /// Why the release could not be read. Without it and without a release, the list loads.
+    error: Option<String>,
 }
 
 pub struct Connected {
@@ -218,6 +233,10 @@ enum Event {
     Stock(Result<(Firmware, Option<stock::Mismatch>), String>),
     /// The folder a catalog package was unpacked into.
     Downloaded(Collection, Result<PathBuf, String>),
+    /// The latest ebook-fonts release, for the font sheet.
+    FontsListed(Result<Release, String>),
+    /// One folder per ebook-fonts family, unpacked for the card layout of this target.
+    FontsDownloaded(Target, Result<Vec<PathBuf>, String>),
     /// The reader's web status and saved networks.
     Web(Result<Connected, String>),
     /// A saved or removed network, with what to tell the user, and the list read again after it.
@@ -261,8 +280,10 @@ impl State {
             card: None,
             card_target: None,
             card_model: None,
-            sd_install: None,
+            sd_install: Vec::new(),
             catalog: None,
+            fonts: None,
+            fonts_release: None,
             host: TextEdit::new(web::DEFAULT_HOST),
             ssid: TextEdit::default(),
             password: TextEdit::default().secure(),
@@ -466,7 +487,7 @@ impl State {
                 Kind::SleepImage => sdcard::plan_sleep_image(&card, &source, target),
             };
             match planned {
-                Ok(plan) => s.sd_install = Some(plan),
+                Ok(plan) => s.sd_install = vec![plan],
                 Err(e) => s.notice = Some(Notice::Error(e.to_string())),
             }
         };
@@ -516,25 +537,114 @@ impl State {
         });
     }
 
-    /// Called only from the SD-card confirmation sheet's button.
-    fn sd_install_confirmed(&mut self) {
-        let (Some(plan), Some(card)) = (self.sd_install.take(), self.card.clone()) else {
+    fn open_fonts(&mut self) {
+        self.fonts = Some(FontSheet {
+            tab: ebook_fonts::Collection::Core,
+            picked: Vec::new(),
+            error: None,
+        });
+        if self.fonts_release.is_none() {
+            self.spawn_job("Reading the latest ebook-fonts release", "", |_| {
+                Event::FontsListed(
+                    ebook_fonts::latest(ebook_fonts::RELEASES_API).map_err(|e| e.to_string()),
+                )
+            });
+        }
+    }
+
+    fn toggle_font(&mut self, family: &str) {
+        if let Some(sheet) = &mut self.fonts {
+            match sheet.picked.iter().position(|f| f == family) {
+                Some(at) => _ = sheet.picked.remove(at),
+                None => sheet.picked.push(family.to_string()),
+            }
+        }
+    }
+
+    /// Downloads the ticked families into a temporary folder only. The copy to the card waits
+    /// for the confirmation sheet, as for a folder the user chose.
+    fn download_fonts(&mut self) {
+        let (Some(sheet), Some(release), Some(target)) =
+            (&self.fonts, &self.fonts_release, self.card_target)
+        else {
             return;
         };
-        let what = format!("Copying {} to the SD card", plan.name);
+        let picks: Vec<ebook_fonts::Family> = release
+            .families
+            .iter()
+            .filter(|f| sheet.picked.contains(&f.name))
+            .cloned()
+            .collect();
+        if picks.is_empty() {
+            return;
+        }
+        let release = release.clone();
+        self.fonts = None;
+        let what = match picks.as_slice() {
+            [one] => format!("{} from ebook-fonts", one.name),
+            many => format!("{} font families from ebook-fonts", many.len()),
+        };
+        let cache = std::env::temp_dir().join("xteink-ebook-fonts");
+        self.spawn_job(what, "", move |send| {
+            let result = ebook_fonts::download(&release, &picks, target, &cache, &mut |p| {
+                send(Event::Progress(p))
+            });
+            Event::FontsDownloaded(target, result.map_err(|e| e.to_string()))
+        });
+    }
+
+    /// Called only from the SD-card confirmation sheet's button. The plans are copied one after
+    /// another; a failure stops the rest and names what was already copied.
+    fn sd_install_confirmed(&mut self) {
+        let (plans, Some(card)) = (std::mem::take(&mut self.sd_install), self.card.clone()) else {
+            return;
+        };
+        let Some(kind) = plans.first().map(|p| p.kind) else {
+            return;
+        };
+        let what = match plans.as_slice() {
+            [one] => format!("Copying {} to the SD card", one.name),
+            many => format!("Copying {} font families to the SD card", many.len()),
+        };
         self.spawn_job(
             what,
             "Keep the drive connected until this finishes.",
             move |send| {
-                let result =
-                    sdcard::apply(&card, &plan, &mut |p| send(Event::Progress(p))).map(|()| {
-                        format!(
-                            "{} copied to {} and verified.",
-                            plan.name,
-                            plan.dest.display()
-                        )
+                let total: u64 = plans.iter().map(Install::bytes).sum();
+                let mut before = 0;
+                let mut copied: Vec<&str> = Vec::new();
+                for plan in &plans {
+                    let result = sdcard::apply(&card, plan, &mut |p| {
+                        send(Event::Progress(Progress {
+                            done: before + p.done,
+                            total: total.max(before + p.total),
+                            ..p
+                        }))
                     });
-                Event::Copied(plan.kind, result.map_err(|e| e.to_string()))
+                    if let Err(e) = result {
+                        let done = if copied.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" Copied and verified before it: {}.", copied.join(", "))
+                        };
+                        return Event::Copied(kind, Err(format!("{}: {e}.{done}", plan.name)));
+                    }
+                    before += plan.bytes();
+                    copied.push(&plan.name);
+                }
+                let line = match plans.as_slice() {
+                    [one] => format!(
+                        "{} copied to {} and verified.",
+                        one.name,
+                        one.dest.display()
+                    ),
+                    _ => format!(
+                        "{} font families copied and verified: {}.",
+                        copied.len(),
+                        copied.join(", ")
+                    ),
+                };
+                Event::Copied(kind, Ok(line))
             },
         );
     }
@@ -1041,7 +1151,26 @@ impl State {
                     _ => sdcard::plan_font(&card, &folder, self.card_model, Target::CrossInk),
                 };
                 match planned {
-                    Ok(plan) => self.sd_install = Some(plan),
+                    Ok(plan) => self.sd_install = vec![plan],
+                    Err(e) => self.notice = Some(Notice::Error(e.to_string())),
+                }
+            }
+            Event::FontsListed(Ok(release)) => self.fonts_release = Some(release),
+            Event::FontsListed(Err(e)) => {
+                if let Some(sheet) = &mut self.fonts {
+                    sheet.error = Some(e);
+                }
+            }
+            Event::FontsDownloaded(target, Ok(folders)) => {
+                let Some(card) = self.card.clone() else {
+                    return;
+                };
+                let planned: Result<Vec<Install>, _> = folders
+                    .iter()
+                    .map(|folder| sdcard::plan_font(&card, folder, self.card_model, target))
+                    .collect();
+                match planned {
+                    Ok(plans) => self.sd_install = plans,
                     Err(e) => self.notice = Some(Notice::Error(e.to_string())),
                 }
             }
@@ -1135,6 +1264,7 @@ impl State {
             | Event::BackupChosen(Err(e))
             | Event::CardRestored(Err(e))
             | Event::Downloaded(_, Err(e))
+            | Event::FontsDownloaded(_, Err(e))
             | Event::Web(Err(e))
             | Event::WifiChanged(_, Err(e))
             | Event::SettingsSaved(Err(e))
@@ -1151,15 +1281,14 @@ impl State {
     }
 }
 
-/// The notice for a start-up update check that failed. GitHub answers 403 or 429 when a network
-/// has used up its 60 unauthenticated API calls for the hour.
+/// The notice for a start-up update check that failed.
 fn start_check_failed(error: &str) -> String {
-    let why = if error.contains("403") || error.contains("429") {
-        " GitHub limits update checks from one network to 60 an hour; try again later."
+    let why = if update::is_github_limit(error) {
+        update::GITHUB_LIMIT
     } else {
-        " Check the internet connection."
+        "Check the internet connection."
     };
-    format!("{error}.{why} Click Check for updates to try again.")
+    format!("{error}. {why} Click Check for updates to try again.")
 }
 
 /// The reader's own IP address to use instead of `host`, or `None` to keep `host`. Only a

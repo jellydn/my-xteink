@@ -8,6 +8,7 @@
 //! - [`stock`] fetches XTEINK's stock firmware for [`firmware`] to install.
 //! - [`sdcard`] installs fonts, dictionaries and sleep images on the reader's SD card.
 //! - [`catalog`] downloads font and dictionary packages from Inky's catalog for [`sdcard`].
+//! - [`ebook_fonts`] downloads font families from the ebook-fonts releases on GitHub for [`sdcard`].
 //! - [`web`] reaches CrossInk over Wi-Fi: saved networks, OPDS catalogs, and a settings backup
 //!   and restore.
 //! - [`reading_sync`] sets a BookOrbit server as the reader's OPDS catalog and sync server.
@@ -18,6 +19,7 @@
 pub mod backup;
 pub mod catalog;
 pub mod device;
+pub mod ebook_fonts;
 pub mod firmware;
 pub mod ports;
 pub mod reading_sync;

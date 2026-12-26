@@ -64,5 +64,9 @@ Family folder layout:
 
 - CrossInk built-ins and pre-built packs: [Inky downloads](https://inky.crossink.dev/#downloads).
 - CrossPoint font catalogue and `.cpfont` releases: [crosspoint-fonts](https://github.com/crosspoint-reader/crosspoint-fonts).
+- Fonts tuned for e-readers (OFL), with prebuilt `.cpfont` packs in each release's
+  `crosspoint-*` zips: [nicoverbruggen/ebook-fonts](https://github.com/nicoverbruggen/ebook-fonts).
+  The desktop app installs them with **Download from ebook-fonts…**
+  ([desktop-app.md](desktop-app.md)).
 - Atkinson Hyperlegible Next and Literata (OFL) are vendored in
   [my-kindle/fonts](https://github.com/jellydn/my-kindle/tree/main/fonts).

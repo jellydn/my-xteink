@@ -153,12 +153,12 @@ pub fn download(
     if into.exists() {
         std::fs::remove_dir_all(&into)?;
     }
-    unpack(&zip, &into, progress)
+    unpack(&zip, &into, &|rel| Some(rel.to_path_buf()), progress)
 }
 
 /// Reads `body` to the end, reporting [`Step::Downloading`] at the start, every 256 KiB and
 /// at the end. A read returns a few KiB at a time, and each report redraws the window.
-fn read_counting(
+pub(crate) fn read_counting(
     mut body: impl Read,
     total: u64,
     progress: &mut dyn FnMut(Progress),
@@ -184,13 +184,29 @@ fn read_counting(
     }
 }
 
-/// Extracts a zip into `into`, reporting [`Step::Unpacking`] by unpacked bytes. Entries that
-/// would land outside `into`, symbolic links and macOS `__MACOSX` metadata are refused or skipped.
-pub fn unpack(zip: &[u8], into: &Path, progress: &mut dyn FnMut(Progress)) -> Result<PathBuf> {
+/// Extracts a zip into `into`, reporting [`Step::Unpacking`] by unpacked bytes. `place` maps an
+/// entry's path in the zip to its path under `into`, or to `None` to skip it. Entries that would
+/// land outside `into`, symbolic links and macOS `__MACOSX` metadata are refused or skipped.
+pub fn unpack(
+    zip: &[u8],
+    into: &Path,
+    place: &dyn Fn(&Path) -> Option<PathBuf>,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<PathBuf> {
     let bad =
         |e: zip::result::ZipError| Error::Refused(format!("The download is not a valid zip: {e}"));
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(bad)?;
     std::fs::create_dir_all(into)?;
+    let kept = |rel: &Path| {
+        if rel.starts_with("__MACOSX") {
+            return None;
+        }
+        // `place` must not move an entry out of `into` either.
+        place(rel).filter(|to| {
+            to.components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+        })
+    };
     // The sizes in the zip's directory of the entries that are kept, for the progress bar only;
     // the limit below counts the bytes each entry really unpacks to.
     let total = (0..archive.len())
@@ -198,10 +214,7 @@ pub fn unpack(zip: &[u8], into: &Path, progress: &mut dyn FnMut(Progress)) -> Re
             archive
                 .by_index_raw(i)
                 .ok()
-                .filter(|e| {
-                    e.enclosed_name()
-                        .is_some_and(|rel| !rel.starts_with("__MACOSX"))
-                })
+                .filter(|e| e.enclosed_name().is_some_and(|rel| kept(&rel).is_some()))
                 .map(|e| e.size())
         })
         .sum::<u64>();
@@ -214,16 +227,16 @@ pub fn unpack(zip: &[u8], into: &Path, progress: &mut dyn FnMut(Progress)) -> Re
                 String::from_utf8_lossy(entry.name_raw())
             )));
         };
-        if rel.starts_with("__MACOSX") {
+        let Some(to) = kept(&rel) else {
             continue;
-        }
+        };
         if entry.is_symlink() {
             return Err(Error::Refused(format!(
                 "The zip entry {} is a link; packages contain only files.",
                 String::from_utf8_lossy(entry.name_raw())
             )));
         }
-        let path = into.join(&rel);
+        let path = into.join(&to);
         if entry.is_dir() {
             std::fs::create_dir_all(&path)?;
             continue;
@@ -278,6 +291,10 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    fn all(rel: &Path) -> Option<PathBuf> {
+        Some(rel.to_path_buf())
+    }
+
     fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (name, data) in entries {
@@ -323,7 +340,10 @@ mod tests {
             ("__MACOSX/Lexend Deca/._x", b"meta"),
         ]);
         let mut last = None;
-        let top = unpack(&zip, dir.path(), &mut |p| last = Some((p.done, p.total))).unwrap();
+        let top = unpack(&zip, dir.path(), &all, &mut |p| {
+            last = Some((p.done, p.total))
+        })
+        .unwrap();
         assert_eq!(
             last,
             Some((4, 4)),
@@ -341,6 +361,7 @@ mod tests {
             unpack(
                 &zip_of(&[("a.idx", b"i"), ("a.dict", b"d")]),
                 flat.path(),
+                &all,
                 &mut |_| {}
             )
             .unwrap(),
@@ -356,7 +377,7 @@ mod tests {
         zip[at] ^= 0xFF;
         let dir = tempfile::tempdir().unwrap();
         assert!(
-            matches!(unpack(&zip, dir.path(), &mut |_| {}), Err(Error::Refused(why)) if why.contains("damaged"))
+            matches!(unpack(&zip, dir.path(), &all, &mut |_| {}), Err(Error::Refused(why)) if why.contains("damaged"))
         );
     }
 
@@ -365,7 +386,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let inner = dir.path().join("in");
         assert!(matches!(
-            unpack(&zip_of(&[("../evil.txt", b"x")]), &inner, &mut |_| {}),
+            unpack(&zip_of(&[("../evil.txt", b"x")]), &inner, &all, &mut |_| {}),
             Err(Error::Refused(_))
         ));
         assert!(!dir.path().join("evil.txt").exists());
