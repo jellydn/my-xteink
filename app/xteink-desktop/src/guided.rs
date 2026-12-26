@@ -253,7 +253,6 @@ impl State {
         };
         self.sync.opds_password.text.clear();
         self.sync.sync_password.text.clear();
-        self.guided = Some(Step::ReadingSync);
         self.spawn_connected("Writing BookOrbit to the reader", move |reader, _, _| {
             Event::SyncWritten(reading_sync::apply(&reader, &plan).map_err(|e| e.to_string()))
         });
@@ -446,7 +445,7 @@ fn step_actions(s: &State, step: Step, p: Paint) -> El {
             idle,
             |s: &mut State, _| s.finish_step(Step::Wifi),
         ),
-        Step::ReadingSync => return reading_sync_form(s, p, skip),
+        Step::ReadingSync => return reading_sync_form(s, p, Some(skip)),
         Step::Settings => button(
             p,
             "step-settings",
@@ -466,8 +465,10 @@ fn step_actions(s: &State, step: Step, p: Paint) -> El {
         .child(skip)
 }
 
-/// The server address and both logins, with the button that opens the confirmation sheet.
-fn reading_sync_form(s: &State, p: Paint, skip: El) -> El {
+/// The server address and both logins, with the button that opens the confirmation sheet. The
+/// guided step passes its Skip button; only a write started there moves the flow, as for the
+/// settings restore. The Wi-Fi card shows the same form, except while the guided step shows it.
+pub(crate) fn reading_sync_form(s: &State, p: Paint, skip: Option<El>) -> El {
     let f = &s.sync;
     // Filled fields hide their placeholders, so each row keeps a label.
     let line = |key: &'static str, label: &'static str, fields: Vec<El>| {
@@ -484,16 +485,38 @@ fn reading_sync_form(s: &State, p: Paint, skip: El) -> El {
             )
             .children(fields)
     };
-    let write = button(
-        p,
-        "step-sync",
-        "Write to reader…",
-        Kind::Primary,
-        s.busy.is_none() && s.web.is_some(),
-        |s: &mut State, _| s.ask_reading_sync(),
-    );
+    let ready = s.busy.is_none() && s.web.is_some();
+    let write = if skip.is_some() {
+        button(
+            p,
+            "step-sync",
+            "Write to reader…",
+            Kind::Primary,
+            ready,
+            |s: &mut State, _| {
+                s.guided = Some(Step::ReadingSync);
+                s.ask_reading_sync();
+            },
+        )
+    } else {
+        button(
+            p,
+            "wifi-sync",
+            "Write to reader…",
+            Kind::Primary,
+            ready,
+            |s: &mut State, _| {
+                s.guided = None;
+                s.ask_reading_sync();
+            },
+        )
+    };
     rune::col()
-        .key("step-actions")
+        .key(if skip.is_some() {
+            "step-actions"
+        } else {
+            "sync-form"
+        })
         .w_full()
         .gap(space::S2)
         .child(line(
@@ -534,7 +557,7 @@ fn reading_sync_form(s: &State, p: Paint, skip: El) -> El {
                 .on_edit(|s: &mut State| &mut s.sync.sync_password),
             ],
         ))
-        .child(row().gap(space::S2).child(write).child(skip))
+        .child(row().gap(space::S2).child(write).children(skip))
 }
 
 pub(crate) fn reading_sync_sheet(s: &State, plan: &SyncPlan, p: Paint) -> El {

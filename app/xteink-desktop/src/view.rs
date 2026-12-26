@@ -327,10 +327,43 @@ fn wifi_card(s: &State, p: Paint) -> El {
                 s.choose_settings_restore(tx)
             },
         ));
+    // One form on screen at a time: two copies would share keys and confuse the reader of the
+    // window. The guided step shows it while that step is the one to do.
+    let ready = Some(xteink_core::setup::Step::ReadingSync);
+    let in_guided = s
+        .flow
+        .as_ref()
+        .filter(|f| f.current() == ready)
+        .and_then(|f| {
+            f.choice
+                .steps()
+                .iter()
+                .position(|&step| Some(step) == ready)
+        });
+    let sync = if let Some(index) = in_guided {
+        text(format!(
+            "To set BookOrbit, use step {} of the guided setup above.",
+            index + 1
+        ))
+        .key("sync-in-guided")
+        .w_full()
+        .wrap()
+        .font(type_::LABEL)
+        .color(p.t.text_secondary)
+    } else {
+        guided::reading_sync_form(s, p, None)
+    };
     card(p, "wifi", "Wi-Fi and settings (CrossInk)")
         .children(body)
         .child(add)
         .child(settings)
+        .child(
+            text("BookOrbit catalog and progress sync")
+                .key("sync-title")
+                .font(type_::LABEL)
+                .color(p.t.text_secondary),
+        )
+        .child(sync)
 }
 
 fn settings_sheet(s: &State, backup: &SettingsBackup, plan: &Plan, p: Paint) -> El {

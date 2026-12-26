@@ -135,8 +135,7 @@ a button for the step to do now:
 | Last. Sync with BookOrbit (optional) | over Wi-Fi | over Wi-Fi | — |
 
 The flow does not write anything itself. Each button opens the same action as elsewhere in the
-window, with the same checks and the same confirmation sheet. The one exception is the optional
-BookOrbit step, which exists only here; it has its own confirmation sheet. The rules:
+window, with the same checks and the same confirmation sheet. The rules:
 
 - The steps go in order. A step is ready only when each step before it is done or skipped.
 - **The backup cannot be skipped.** **Use verified backup** counts a verified backup of this
@@ -196,6 +195,12 @@ check the sync password. When the step is done, the guided setup shows a short t
 2. Open it, turn a few pages, and sync the progress: **Sync Book** in CrossInk's reader menu, or
    **Sync Progress** in CrossPoint's **Reader Menu**.
 3. Open the book in BookOrbit. It shows the same page.
+
+The same form is in the **Wi-Fi and settings** card, so you can change the server or the logins
+later without the guided setup. A write from there does not move the guided flow. While the guided
+step is the one to do, the card points to it instead, so the window shows one form at a time.
+
+<img src="images/app-wifi-reading-sync.png" alt="The BookOrbit form in the Wi-Fi and settings card" width="420">
 
 The logins stay in the app's memory only. The app does not save them, and it clears the password
 fields when the write starts. Settings backups leave out the KOReader user name and password.
@@ -565,8 +570,10 @@ may differ.
 ## Wi-Fi and settings over Wi-Fi (Phase 5)
 
 The **Wi-Fi and settings (CrossInk)** card talks to CrossInk's web server, not to the USB port.
-It uses CrossInk's `/api/status`, `/api/wifi` and `/api/settings`; see CrossInk's
+It uses CrossInk's `/api/status`, `/api/wifi`, `/api/settings` and `/api/opds`; see CrossInk's
 [web server endpoints](https://github.com/uxjulia/CrossInk/blob/main/docs/webserver-endpoints.md).
+Its BookOrbit form is described in
+[Sync with BookOrbit](#sync-with-bookorbit-optional).
 Stock firmware and CrossPoint builds without this API are not supported here.
 
 1. On the reader, open **File Transfer** and either join a Wi-Fi network or start its hotspot.
