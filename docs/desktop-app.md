@@ -173,7 +173,8 @@ BookOrbit.
    also paste BookOrbit's OPDS or KOReader sync URL. A plain `http://` address works for a
    server on your network.
 3. Type two logins from BookOrbit. They are different accounts:
-   - **OPDS**: a user from BookOrbit **Settings > OPDS**.
+   - **OPDS**: a user from BookOrbit **Settings > OPDS**. If the reader already has this catalog with a saved
+     password, leave the password empty to keep it.
    - **Sync**: the user name and password from BookOrbit **Settings > KOReader**.
 4. Click **Write to reader…**. The app reads the reader's catalogs and sync settings first,
    then shows a sheet with what it will write, including the sync server it replaces. Nothing
@@ -182,8 +183,11 @@ BookOrbit.
 The app then writes:
 
 - `POST /api/opds`: a catalog named **BookOrbit** with the OPDS URL and login. It updates an entry
-  that already has that URL, or one named BookOrbit, so a second run does not add a duplicate.
-- `POST /api/settings`: `koServerUrl`, `koUsername`, `koPassword`, and `koMatchMethod` set to
+  that already has that URL, or one named BookOrbit, and keeps that entry's name, so a second run
+  does not add a duplicate.
+- `POST /api/settings`: `koServerType` set to **KOSync** (the **CrossPoint** type uses
+  CrossPoint's own sync API, which BookOrbit does not speak), `koServerUrl`, `koUsername`,
+  `koPassword`, and `koMatchMethod` set to
   **Binary**. BookOrbit matches books by KOReader's partial MD5 of the file. The app looks the
   option up by name in the list the reader sends.
 

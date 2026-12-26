@@ -23,6 +23,9 @@ const KOSYNC_PATH: &str = "/api/v1/koreader";
 /// The document matching that BookOrbit uses: KOReader's partial MD5 of the file.
 const BINARY: &str = "Binary";
 
+/// The sync protocol BookOrbit speaks. The "CrossPoint" server type uses CrossPoint's own API.
+const KOSYNC: &str = "KOSync";
+
 /// BookOrbit's two endpoints for one server address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Server {
@@ -100,6 +103,19 @@ impl Login {
             password: password.to_string(),
         })
     }
+
+    /// A user name with no password: an update then keeps the password the reader has saved.
+    /// [`plan`] accepts it only for an OPDS entry that already has one.
+    pub fn keep_saved(what: &str, username: &str) -> Result<Self> {
+        let username = username.trim();
+        if username.is_empty() {
+            return Err(Error::Refused(format!("Type the {what} user name.")));
+        }
+        Ok(Login {
+            username: username.to_string(),
+            password: String::new(),
+        })
+    }
 }
 
 /// What the step writes, compared with the reader now. The confirmation sheet shows it.
@@ -114,6 +130,8 @@ pub struct Plan {
     pub replaces_sync: Option<String>,
     /// `koMatchMethod`'s index for Binary in this reader's option list.
     binary: usize,
+    /// `koServerType`'s index for KOSync, on firmware that has the setting.
+    server_type: Option<usize>,
 }
 
 /// Plans the writes from what the reader reports. It updates the entry that has BookOrbit's
@@ -147,6 +165,25 @@ pub fn plan(
         .find(|c| same_url(&c.url, &server.opds_url))
         .or_else(|| catalogs.iter().find(|c| c.name == CATALOG_NAME))
         .cloned();
+    if opds.password.is_empty() && !opds_entry.as_ref().is_some_and(|c| c.has_password) {
+        return Err(Error::Refused(
+            "Type the OPDS password: the reader has no saved one for this catalog.".into(),
+        ));
+    }
+    let server_type = match find("koServerType") {
+        None => None,
+        Some(kind) => Some(
+            kind.options
+                .iter()
+                .position(|o| o.eq_ignore_ascii_case(KOSYNC))
+                .ok_or_else(|| {
+                    Error::Refused(format!(
+                        "This reader offers no {KOSYNC} server type ({}), which BookOrbit needs.",
+                        kind.options.join(", ")
+                    ))
+                })?,
+        ),
+    };
     let current = url.value.as_str().unwrap_or_default().trim();
     let user = find("koUsername")
         .and_then(|s| s.value.as_str())
@@ -164,6 +201,7 @@ pub fn plan(
         opds_entry,
         replaces_sync,
         binary,
+        server_type,
     })
 }
 
@@ -172,6 +210,11 @@ fn same_url(a: &str, b: &str) -> bool {
 }
 
 impl Plan {
+    /// The catalog's name on the reader: an existing entry keeps its own.
+    pub fn catalog_name(&self) -> &str {
+        self.opds_entry.as_ref().map_or(CATALOG_NAME, |c| &c.name)
+    }
+
     /// The `POST /api/settings` body.
     fn sync_settings(&self) -> Map<String, Value> {
         let mut changes = Map::new();
@@ -179,6 +222,9 @@ impl Plan {
         changes.insert("koUsername".into(), self.sync.username.clone().into());
         changes.insert("koPassword".into(), self.sync.password.clone().into());
         changes.insert("koMatchMethod".into(), self.binary.into());
+        if let Some(kind) = self.server_type {
+            changes.insert("koServerType".into(), kind.into());
+        }
         changes
     }
 }
@@ -186,11 +232,12 @@ impl Plan {
 /// Writes the confirmed plan, then reads the catalogs and settings back and returns what the
 /// reader still shows differently. An empty list means every readable value matched.
 pub fn apply(reader: &Reader, plan: &Plan) -> Result<Vec<String>> {
+    let password = &plan.opds.password;
     reader.save_opds(
-        CATALOG_NAME,
+        plan.catalog_name(),
         &plan.server.opds_url,
         &plan.opds.username,
-        &plan.opds.password,
+        (!password.is_empty()).then_some(password.as_str()),
         plan.opds_entry.as_ref().map(|c| c.index),
     )?;
     reader.apply(&plan.sync_settings())?;
@@ -220,7 +267,10 @@ pub fn differences(plan: &Plan, catalogs: &[OpdsServer], settings: &[Setting]) -
     }
     let value = |key: &str| settings.iter().find(|s| s.key == key).map(|s| &s.value);
     let expected = plan.sync_settings();
-    for key in ["koServerUrl", "koUsername", "koMatchMethod"] {
+    for key in ["koServerType", "koServerUrl", "koUsername", "koMatchMethod"] {
+        if !expected.contains_key(key) {
+            continue;
+        }
         let now = value(key);
         if now != expected.get(key) {
             let shown = now.map_or_else(|| "missing".to_string(), Value::to_string);
@@ -328,6 +378,31 @@ mod tests {
         assert!(Login::new("OPDS", "me", "").is_err());
         let shown = format!("{:?}", login("me"));
         assert!(shown.contains("me") && !shown.contains("secret"), "{shown}");
+    }
+
+    #[test]
+    fn sets_kosync_by_label_and_keeps_a_saved_opds_password() {
+        // CrossInk 2.1.0 RC-2 as the X4 Classic reported it on 2026-12-26.
+        let mut now = settings("", "", json!(["Filename", "Binary"]));
+        now.push(
+            serde_json::from_value(json!({"key":"koServerType","name":"Server Type","type":"enum","value":0,"options":["CrossPoint","KOSync","Other"]}))
+                .unwrap(),
+        );
+        let saved = [catalog(0, "books", "https://books.example.com/api/v1/opds")];
+        let keep = Login::keep_saved("OPDS", "X4c").unwrap();
+        let plan = plan(books(), keep.clone(), login("s"), &saved, &now).unwrap();
+        assert_eq!(plan.sync_settings()["koServerType"], json!(1));
+        assert_eq!(plan.catalog_name(), "books");
+        // Without a saved password there is nothing to keep.
+        let unsaved = [OpdsServer {
+            has_password: false,
+            ..saved[0].clone()
+        }];
+        assert!(super::plan(books(), keep.clone(), login("s"), &unsaved, &now).is_err());
+        assert!(super::plan(books(), keep, login("s"), &[], &now).is_err());
+        // A reader still on the CrossPoint type is reported by the read-back.
+        let differ = differences(&plan, &saved, &now).join("; ");
+        assert!(differ.contains("koServerType"), "{differ}");
     }
 
     #[test]

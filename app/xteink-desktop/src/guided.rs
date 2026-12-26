@@ -228,7 +228,12 @@ impl State {
         let read = || -> xteink_core::Result<_> {
             Ok((
                 reading_sync::server(&f.server.text)?,
-                Login::new("OPDS", &f.opds_user.text, &f.opds_password.text)?,
+                // Empty keeps the password the reader saved for this catalog.
+                if f.opds_password.text.is_empty() {
+                    Login::keep_saved("OPDS", &f.opds_user.text)?
+                } else {
+                    Login::new("OPDS", &f.opds_user.text, &f.opds_password.text)?
+                },
                 Login::new("KOReader sync", &f.sync_user.text, &f.sync_password.text)?,
             ))
         };
@@ -327,7 +332,7 @@ fn step_hint(choice: Choice, step: Step) -> &'static str {
             "Restore a settings backup from this or another X4-family reader, or set the reader by hand and skip this step."
         }
         Step::ReadingSync => {
-            "Adds your BookOrbit library as the reader's OPDS catalog and makes BookOrbit its progress sync server. Connect in the Wi-Fi section first. Copy the logins from BookOrbit: Settings > OPDS (an OPDS user) and Settings > KOReader. The app does not save them."
+            "Adds your BookOrbit library as the reader's OPDS catalog and makes BookOrbit its progress sync server. Connect in the Wi-Fi section first. Copy the logins from BookOrbit: Settings > OPDS (an OPDS user) and Settings > KOReader. Leave the OPDS password empty to keep the one the reader saved. The app does not save the logins."
         }
     }
 }
@@ -340,7 +345,7 @@ fn on_reader_test(choice: Choice) -> String {
         "Sync Book in the reader menu"
     };
     format!(
-        "Test on the reader: 1. Open OPDS Browser, choose {CATALOG_NAME} and download a book. 2. Open it, turn a few pages, choose {sync} and upload the progress. 3. Open the book in BookOrbit: it shows the same page. If a login fails, check it in BookOrbit and run this step again."
+        "Test on the reader: 1. Open OPDS Browser, choose the BookOrbit catalog and download a book. 2. Open it, turn a few pages, choose {sync} and upload the progress. 3. Open the book in BookOrbit: it shows the same page. If a login fails, check it in BookOrbit and run this step again."
     )
 }
 
@@ -565,11 +570,13 @@ pub(crate) fn reading_sync_sheet(s: &State, plan: &SyncPlan, p: Paint) -> El {
         format!("the reader at {}", c.host)
     });
     let catalog = match &plan.opds_entry {
-        Some(entry) => format!(
-            "updates the catalog \"{}\" and names it {CATALOG_NAME}",
-            entry.name
-        ),
+        Some(entry) => format!("updates the catalog \"{}\"", entry.name),
         None => format!("adds the catalog {CATALOG_NAME}"),
+    };
+    let opds_password = if plan.opds.password.is_empty() {
+        "keeping its saved password"
+    } else {
+        "with the password you typed"
     };
     let replaces = plan.replaces_sync.as_ref().map_or_else(String::new, |old| {
         format!(
@@ -577,7 +584,7 @@ pub(crate) fn reading_sync_sheet(s: &State, plan: &SyncPlan, p: Paint) -> El {
         )
     });
     let body = format!(
-        "This writes to {to}:\n\nOPDS: {catalog} at {}, user {}, with the password you typed.\n\nProgress sync: server {}, user {}, the password you typed, and Document Matching set to Binary.{replaces}\n\nThen the app reads both back. The reader never sends passwords back, so the app can check that the OPDS password is saved, but not the sync password. The app does not save these logins.",
+        "This writes to {to}:\n\nOPDS: {catalog} at {}, user {}, {opds_password}.\n\nProgress sync: server type KOSync, server {}, user {}, the password you typed, and Document Matching set to Binary.{replaces}\n\nThen the app reads both back. The reader never sends passwords back, so the app can check that the OPDS password is saved, but not the sync password. The app does not save these logins.",
         plan.server.opds_url, plan.opds.username, plan.server.kosync_url, plan.sync.username
     );
     let confirm = button(

@@ -164,22 +164,24 @@ impl Reader {
         serde_json::from_slice(&self.get("/api/opds")?).map_err(|e| self.bad_reply(e))
     }
 
-    /// Adds an OPDS server, or updates the one at `index`. The reader answers 400 when its list
-    /// is full.
+    /// Adds an OPDS server, or updates the one at `index`. A `None` password on an update keeps
+    /// the saved one. The reader answers 400 when its list is full.
     pub fn save_opds(
         &self,
         name: &str,
         url: &str,
         username: &str,
-        password: &str,
+        password: Option<&str>,
         index: Option<u32>,
     ) -> Result<()> {
         let mut body = serde_json::json!({
             "name": name,
             "url": url,
             "username": username,
-            "password": password,
         });
+        if let Some(password) = password {
+            body["password"] = password.into();
+        }
         if let Some(index) = index {
             body["index"] = index.into();
         }
