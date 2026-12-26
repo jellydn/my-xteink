@@ -104,6 +104,12 @@ pub struct State {
     update: Option<Update>,
     /// The update is in place of the old app and runs after a restart.
     updated: bool,
+    /// The model the stock version check last ran for. The check runs again only when the
+    /// selected model changes.
+    stock_checked: Option<Model>,
+    /// A stock release on XTEINK's server that differs from the version this app knows, with
+    /// that version.
+    stock_news: Option<(stock::Release, &'static str)>,
     events: Receiver<Event>,
     sender: Sender<Event>,
     waker: Option<Waker>,
@@ -206,6 +212,9 @@ enum Event {
     /// The latest release, if newer. `true` when the user asked, so "no update" is shown too.
     UpdateChecked(bool, Result<Option<Update>, String>),
     Updated(Result<(), String>),
+    /// A stock release that differs from the version this app knows. `None` also when the check
+    /// failed: the user did not ask, and the Firmware section reports XTEINK's errors.
+    StockChecked(Option<(stock::Release, &'static str)>),
 }
 
 impl State {
@@ -249,6 +258,8 @@ impl State {
             notice: None,
             update: None,
             updated: false,
+            stock_checked: None,
+            stock_news: None,
             events,
             sender,
             waker: None,
@@ -876,6 +887,26 @@ impl State {
         });
     }
 
+    /// Asks XTEINK for the selected model's stock version on a thread of its own, like
+    /// [`Self::check_for_updates`], when the selected model changes.
+    fn check_stock_version(&mut self) {
+        let Some(model) = self.model.filter(|&m| self.stock_checked != Some(m)) else {
+            return;
+        };
+        self.stock_checked = Some(model);
+        let (sender, waker) = (self.sender.clone(), self.waker.clone());
+        std::thread::spawn(move || {
+            let news = stock::latest(model).ok().and_then(|release| {
+                let known = stock::newer_than_known(&release)?;
+                Some((release, known))
+            });
+            let _ = sender.send(Event::StockChecked(news));
+            if let Some(waker) = &waker {
+                waker();
+            }
+        });
+    }
+
     /// A job, so no reader job can start while the app replaces itself.
     fn install_update(&mut self) {
         let Some(found) = self.update.clone() else {
@@ -918,11 +949,17 @@ impl State {
                 }
                 return;
             }
+            Event::StockChecked(news) => {
+                if news.is_some() {
+                    self.stock_news = news;
+                }
+                return;
+            }
             _ => {}
         }
         self.busy = None;
         match event {
-            Event::Progress(_) | Event::UpdateChecked(..) => {}
+            Event::Progress(_) | Event::UpdateChecked(..) | Event::StockChecked(_) => {}
             Event::Updated(Ok(())) => self.updated = true,
             Event::Info(Ok((info, guard))) => {
                 self.model = info.settle_model(self.model);
@@ -1156,6 +1193,7 @@ fn main() {
                 s.apply(event);
                 changed = true;
             }
+            s.check_stock_version();
             // A worker's wake was sometimes not followed by a frame on macOS, which left a
             // finished job on screen as running. The timer runs `poll` anyway: often while a job
             // runs, and every 2 s when idle to refresh the port list. A job holds its port, so

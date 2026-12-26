@@ -99,6 +99,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(p.t.bg)
         .child(header)
         .children(update_banner(s, p))
+        .children(stock_banner(s, p))
         .child(cards)
         .children(status(s, p))
         .children(
@@ -192,28 +193,45 @@ fn update_banner(s: &State, p: Paint) -> Option<El> {
             }
         },
     );
-    Some(
-        row()
-            .key("update")
-            .role("status")
-            .w_full()
-            .gap(space::S2)
-            .center_y()
-            .padding(space::S3)
-            .radius(radius::LG)
-            .fill(p.t.card)
-            .border(1.0, p.accent)
-            .child(
-                text(line)
-                    .grow(1.0)
-                    .shrink()
-                    .wrap()
-                    .font(type_::BODY)
-                    .color(p.t.text),
-            )
-            .child(notes)
-            .child(action),
-    )
+    Some(banner(p, "update", line).child(notes).child(action))
+}
+
+/// XTEINK's server offers another stock version for the selected model than this app knows.
+fn stock_banner(s: &State, p: Paint) -> Option<El> {
+    let (release, known) = s
+        .stock_news
+        .as_ref()
+        .filter(|(r, _)| Some(r.model) == s.model)?;
+    Some(banner(
+        p,
+        "stock-news",
+        format!(
+            "XTEINK published stock firmware {} for the {}. This app knows {known}, so it is not tested with the new version yet.",
+            release.version,
+            release.model.name()
+        ),
+    ))
+}
+
+fn banner(p: Paint, key: &'static str, line: String) -> El {
+    row()
+        .key(key)
+        .role("status")
+        .w_full()
+        .gap(space::S2)
+        .center_y()
+        .padding(space::S3)
+        .radius(radius::LG)
+        .fill(p.t.card)
+        .border(1.0, p.accent)
+        .child(
+            text(line)
+                .grow(1.0)
+                .shrink()
+                .wrap()
+                .font(type_::BODY)
+                .color(p.t.text),
+        )
 }
 
 /// CrossInk's web API over Wi-Fi. The reader must show File Transfer, on the same network as
@@ -1942,6 +1960,19 @@ pub const SCENES: &[Scene] = &[
         s.notice = Some(crate::Notice::Error(crate::start_check_failed(
             "Cannot check for updates: http status: 403",
         )));
+    }),
+    ("stock-newer", |s| {
+        demo_device(s);
+        if let Some(info) = &mut s.device {
+            info.chip = "esp32s3".into();
+        }
+        s.model = Some(Model::X4Classic);
+        let release = xteink_core::stock::Release {
+            model: Model::X4Classic,
+            version: "Licorice 20270110".into(),
+            url: "https://fw.cdn-xteink.com/x.bin".into(),
+        };
+        s.stock_news = xteink_core::stock::newer_than_known(&release).map(|known| (release, known));
     }),
     ("update-installed", |s| {
         demo_device(s);
