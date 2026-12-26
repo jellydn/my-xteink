@@ -79,7 +79,9 @@ paths and file limits.
 ## BookOrbit via OPDS and KOSync
 
 Both firmwares can use the self-hosted BookOrbit library through OPDS and
-KOReader-compatible progress sync.
+KOReader-compatible progress sync. The desktop app's guided setup can write
+both over Wi-Fi; see
+[Sync with BookOrbit](desktop-app.md#sync-with-bookorbit-optional).
 
 | Setting | Recommended value |
 |---|---|

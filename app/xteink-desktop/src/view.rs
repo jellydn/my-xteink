@@ -8,6 +8,7 @@ use xteink_core::catalog::Collection;
 use xteink_core::device::{DeviceInfo, Model, Step};
 use xteink_core::firmware::Firmware;
 use xteink_core::ports::Port;
+use xteink_core::reading_sync;
 use xteink_core::sdcard::Target;
 use xteink_core::setup::{Channel, Choice};
 use xteink_core::web::{self, Plan, SettingsBackup};
@@ -141,6 +142,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .as_ref()
                 .map(|plan| guided::card_restore_sheet(s, plan, p)),
         )
+        .children(
+            s.sync_plan
+                .as_ref()
+                .map(|plan| guided::reading_sync_sheet(s, plan, p)),
+        )
         .children(s.confirm_no_backup.then(|| no_backup_sheet(p)))
 }
 
@@ -239,28 +245,13 @@ fn banner(p: Paint, key: &'static str, line: String) -> El {
 fn wifi_card(s: &State, p: Paint) -> El {
     let idle = s.busy.is_none();
     let connected = s.web.is_some() && idle;
-    let field = |edit: &rune::TextEdit, key: &'static str, label: &'static str| {
-        text_input(edit, type_::BODY)
-            .key(key)
-            .label(label)
-            .single_line()
-            .placeholder(label, p.t.text_secondary)
-            .color(p.t.text)
-            // 13 pt body text is about 18 pt tall; 6 pt above it centers it in the 30 pt row.
-            .grow(1.0)
-            .h(30.0)
-            .px(space::S2)
-            .py(6.0)
-            .radius(radius::MD)
-            .fill(p.t.control_track)
-    };
     let address = row()
         .key("web-address")
         .w_full()
         .gap(space::S2)
         .center_y()
         .child(
-            field(&s.host, "host", "Reader address")
+            field(p, &s.host, "host", "Reader address")
                 .on_edit(|s: &mut State| &mut s.host)
                 .on_submit(|s: &mut State, _| s.connect_web()),
         )
@@ -302,8 +293,10 @@ fn wifi_card(s: &State, p: Paint) -> El {
         .w_full()
         .gap(space::S2)
         .center_y()
-        .child(field(&s.ssid, "ssid", "Network name").on_edit(|s: &mut State| &mut s.ssid))
-        .child(field(&s.password, "password", "Password").on_edit(|s: &mut State| &mut s.password))
+        .child(field(p, &s.ssid, "ssid", "Network name").on_edit(|s: &mut State| &mut s.ssid))
+        .child(
+            field(p, &s.password, "password", "Password").on_edit(|s: &mut State| &mut s.password),
+        )
         .child(button(
             p,
             "wifi-save",
@@ -1839,6 +1832,23 @@ pub(crate) fn card(p: Paint, key: &'static str, title: &'static str) -> El {
         .child(text(title).font(type_::SECTION).color(p.t.text_secondary))
 }
 
+/// A one-line text field that shows its label until the user types.
+pub(crate) fn field(p: Paint, edit: &rune::TextEdit, key: &'static str, label: &'static str) -> El {
+    text_input(edit, type_::BODY)
+        .key(key)
+        .label(label)
+        .single_line()
+        .placeholder(label, p.t.text_secondary)
+        .color(p.t.text)
+        // 13 pt body text is about 18 pt tall; 6 pt above it centers it in the 30 pt row.
+        .grow(1.0)
+        .h(30.0)
+        .px(space::S2)
+        .py(6.0)
+        .radius(radius::MD)
+        .fill(p.t.control_track)
+}
+
 pub(crate) fn fact(p: Paint, key: &'static str, label: &'static str, value: &str) -> El {
     row()
         .key(key)
@@ -1986,6 +1996,41 @@ pub const SCENES: &[Scene] = &[
         flow.finish(xteink_core::setup::Step::Backup);
         flow.finish(xteink_core::setup::Step::Firmware);
         s.flow = Some(flow);
+    }),
+    ("setup-reading-sync", |s| {
+        demo_web(s);
+        s.flow = Some(demo_flow_before_sync());
+        let f = &mut s.sync;
+        f.server.text = "books.example.com".into();
+        f.opds_user.text = "reader".into();
+        f.opds_password.text = "secret".into();
+        f.sync_user.text = "reader".into();
+    }),
+    ("confirm-reading-sync", |s| {
+        demo_web(s);
+        s.flow = Some(demo_flow_before_sync());
+        let settings: Vec<web::Setting> = serde_json::from_value(serde_json::json!([
+            {"key":"koUsername","name":"Username","type":"string","value":"me"},
+            {"key":"koServerUrl","name":"Sync Server URL","type":"string","value":""},
+            {"key":"koMatchMethod","name":"Document Matching","type":"enum","value":0,"options":["Filename","Binary"]},
+        ]))
+        .unwrap();
+        let login = |user: &str| reading_sync::Login::new("demo", user, "secret").unwrap();
+        s.sync_plan = reading_sync::plan(
+            reading_sync::server("books.example.com").unwrap(),
+            login("reader"),
+            login("reader"),
+            &[],
+            &settings,
+        )
+        .ok();
+    }),
+    ("reading-sync-done", |s| {
+        demo_web(s);
+        let mut flow = demo_flow_before_sync();
+        flow.finish(xteink_core::setup::Step::ReadingSync);
+        s.flow = Some(flow);
+        s.notice = Some(crate::Notice::Ok(crate::SYNC_WRITTEN.into()));
     }),
     ("setup-stock", |s| {
         demo_device(s);
@@ -2342,6 +2387,18 @@ fn demo_setup() -> xteink_core::setup_backup::SetupBackup {
             ],
         },
     }
+}
+
+/// CrossInk's guided setup with every step before reading sync done.
+fn demo_flow_before_sync() -> xteink_core::setup::Flow {
+    let choice = xteink_core::setup::Choice::CrossInk;
+    let mut flow = xteink_core::setup::Flow::new(choice);
+    for &step in choice.steps() {
+        if step != xteink_core::setup::Step::ReadingSync {
+            flow.finish(step);
+        }
+    }
+    flow
 }
 
 fn demo_web(s: &mut State) {

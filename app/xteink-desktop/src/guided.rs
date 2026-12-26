@@ -4,12 +4,13 @@
 use rune::tok::{radius, space, type_};
 use rune::{El, FileDialogOptions, Tx, el, row, text};
 use xteink_core::backup;
+use xteink_core::reading_sync::{self, CATALOG_NAME, Login, Plan as SyncPlan};
 use xteink_core::sdcard::Kind as Sd;
 use xteink_core::setup::{self, Choice, Flow, State as StepState, Step};
 use xteink_core::setup_backup::{CardPlan, SetupBackup};
 use xteink_core::web::SettingsBackup;
 
-use crate::view::{Kind, Paint, button, card, fact, mib, sheet};
+use crate::view::{Kind, Paint, button, card, fact, field, mib, sheet};
 use crate::{Event, Notice, State};
 
 /// A whole-setup backup being made, or one opened to restore.
@@ -220,6 +221,44 @@ impl State {
         );
     }
 
+    /// Reads the form, then the reader's catalogs and sync settings, and opens the confirmation
+    /// sheet. Nothing is written until the user confirms it.
+    fn ask_reading_sync(&mut self) {
+        let f = &self.sync;
+        let read = || -> xteink_core::Result<_> {
+            Ok((
+                reading_sync::server(&f.server.text)?,
+                Login::new("OPDS", &f.opds_user.text, &f.opds_password.text)?,
+                Login::new("KOReader sync", &f.sync_user.text, &f.sync_password.text)?,
+            ))
+        };
+        match read() {
+            Ok((server, opds, sync)) => self.spawn_connected(
+                "Reading the reader's catalogs and sync settings",
+                move |reader, _, _| {
+                    let planned = reader.opds_servers().and_then(|catalogs| {
+                        reading_sync::plan(server, opds, sync, &catalogs, &reader.settings()?)
+                    });
+                    Event::SyncPlanned(planned.map_err(|e| e.to_string()))
+                },
+            ),
+            Err(e) => self.notice = Some(Notice::Error(e.to_string())),
+        }
+    }
+
+    /// Called only from the reading-sync sheet's button.
+    fn reading_sync_confirmed(&mut self) {
+        let Some(plan) = self.sync_plan.take() else {
+            return;
+        };
+        self.sync.opds_password.text.clear();
+        self.sync.sync_password.text.clear();
+        self.guided = Some(Step::ReadingSync);
+        self.spawn_connected("Writing BookOrbit to the reader", move |reader, _, _| {
+            Event::SyncWritten(reading_sync::apply(&reader, &plan).map_err(|e| e.to_string()))
+        });
+    }
+
     fn restore_setup_settings(&mut self) {
         let Some(path) = (match &self.whole {
             Some(Whole::Restoring(setup)) => setup.settings(),
@@ -243,6 +282,7 @@ fn step_title(choice: Choice, step: Step) -> &'static str {
         (Step::SleepImage, _) => "Add a sleep image",
         (Step::Wifi, _) => "Set up Wi-Fi",
         (Step::Settings, _) => "Restore settings",
+        (Step::ReadingSync, _) => "Sync with BookOrbit (optional)",
     }
 }
 
@@ -287,7 +327,22 @@ fn step_hint(choice: Choice, step: Step) -> &'static str {
         Step::Settings => {
             "Restore a settings backup from this or another X4-family reader, or set the reader by hand and skip this step."
         }
+        Step::ReadingSync => {
+            "Adds your BookOrbit library as the reader's OPDS catalog and makes BookOrbit its progress sync server. Connect in the Wi-Fi section first. Copy the logins from BookOrbit: Settings > OPDS (an OPDS user) and Settings > KOReader. The app does not save them."
+        }
     }
+}
+
+/// How to check on the reader what the read-back cannot: that both logins work.
+fn on_reader_test(choice: Choice) -> String {
+    let sync = if choice == Choice::CrossPoint {
+        "Sync Progress in the Reader Menu"
+    } else {
+        "Sync Book in the reader menu"
+    };
+    format!(
+        "Test on the reader: 1. Open OPDS Browser, choose {CATALOG_NAME} and download a book. 2. Open it, turn a few pages, choose {sync} and upload the progress. 3. Open the book in BookOrbit: it shows the same page. If a login fails, check it in BookOrbit and run this step again."
+    )
 }
 
 /// The ready step's buttons. Each opens an existing action and its confirmation sheet.
@@ -391,6 +446,7 @@ fn step_actions(s: &State, step: Step, p: Paint) -> El {
             idle,
             |s: &mut State, _| s.finish_step(Step::Wifi),
         ),
+        Step::ReadingSync => return reading_sync_form(s, p, skip),
         Step::Settings => button(
             p,
             "step-settings",
@@ -408,6 +464,115 @@ fn step_actions(s: &State, step: Step, p: Paint) -> El {
         .gap(space::S2)
         .child(main)
         .child(skip)
+}
+
+/// The server address and both logins, with the button that opens the confirmation sheet.
+fn reading_sync_form(s: &State, p: Paint, skip: El) -> El {
+    let f = &s.sync;
+    // Filled fields hide their placeholders, so each row keeps a label.
+    let line = |key: &'static str, label: &'static str, fields: Vec<El>| {
+        row()
+            .key(key)
+            .w_full()
+            .gap(space::S2)
+            .center_y()
+            .child(
+                text(label)
+                    .w(60.0)
+                    .font(type_::LABEL)
+                    .color(p.t.text_secondary),
+            )
+            .children(fields)
+    };
+    let write = button(
+        p,
+        "step-sync",
+        "Write to reader…",
+        Kind::Primary,
+        s.busy.is_none() && s.web.is_some(),
+        |s: &mut State, _| s.ask_reading_sync(),
+    );
+    rune::col()
+        .key("step-actions")
+        .w_full()
+        .gap(space::S2)
+        .child(line(
+            "sync-address",
+            "Server",
+            vec![
+                field(
+                    p,
+                    &f.server,
+                    "sync-server",
+                    "BookOrbit address, such as books.example.com",
+                )
+                .on_edit(|s: &mut State| &mut s.sync.server),
+            ],
+        ))
+        .child(line(
+            "sync-opds",
+            "OPDS",
+            vec![
+                field(p, &f.opds_user, "sync-opds-user", "OPDS user")
+                    .on_edit(|s: &mut State| &mut s.sync.opds_user),
+                field(p, &f.opds_password, "sync-opds-password", "OPDS password")
+                    .on_edit(|s: &mut State| &mut s.sync.opds_password),
+            ],
+        ))
+        .child(line(
+            "sync-kosync",
+            "Sync",
+            vec![
+                field(p, &f.sync_user, "sync-user", "KOReader sync user")
+                    .on_edit(|s: &mut State| &mut s.sync.sync_user),
+                field(
+                    p,
+                    &f.sync_password,
+                    "sync-password",
+                    "KOReader sync password",
+                )
+                .on_edit(|s: &mut State| &mut s.sync.sync_password),
+            ],
+        ))
+        .child(row().gap(space::S2).child(write).child(skip))
+}
+
+pub(crate) fn reading_sync_sheet(s: &State, plan: &SyncPlan, p: Paint) -> El {
+    let to = s.web.as_ref().map_or("the reader".to_string(), |c| {
+        format!("the reader at {}", c.host)
+    });
+    let catalog = match &plan.opds_entry {
+        Some(entry) => format!(
+            "updates the catalog \"{}\" and names it {CATALOG_NAME}",
+            entry.name
+        ),
+        None => format!("adds the catalog {CATALOG_NAME}"),
+    };
+    let replaces = plan.replaces_sync.as_ref().map_or_else(String::new, |old| {
+        format!(
+            "\n\nThis replaces the current sync server, {old}. Progress saved there stays there."
+        )
+    });
+    let body = format!(
+        "This writes to {to}:\n\nOPDS: {catalog} at {}, user {}, with the password you typed.\n\nProgress sync: server {}, user {}, the password you typed, and Document Matching set to Binary.{replaces}\n\nThen the app reads both back. The reader never sends passwords back, so the app can check that the OPDS password is saved, but not the sync password. The app does not save these logins.",
+        plan.server.opds_url, plan.opds.username, plan.server.kosync_url, plan.sync.username
+    );
+    let confirm = button(
+        p,
+        "confirm-sync",
+        "Write to reader",
+        Kind::Primary,
+        true,
+        |s: &mut State, _| s.reading_sync_confirmed(),
+    );
+    sheet(
+        p,
+        "Write BookOrbit to the reader?",
+        body,
+        None,
+        confirm,
+        |s| s.sync_plan = None,
+    )
 }
 
 pub(crate) fn guided_card(s: &State, p: Paint) -> El {
@@ -502,6 +667,16 @@ pub(crate) fn guided_card(s: &State, p: Paint) -> El {
                         .color(p.t.text_secondary),
                 )
                 .child(step_actions(s, step, p));
+        }
+        if step == Step::ReadingSync && state == StepState::Done {
+            item = item.child(
+                text(on_reader_test(flow.choice))
+                    .key("sync-test")
+                    .w_full()
+                    .wrap()
+                    .font(type_::LABEL)
+                    .color(p.t.text_secondary),
+            );
         }
         item
     });

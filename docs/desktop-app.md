@@ -132,9 +132,11 @@ a button for the step to do now:
 | 3–5. Fonts, dictionary, sleep image | CrossInk layout | CrossInk layout | stock layout (wallpaper) |
 | 6. Wi-Fi | in the app (Wi-Fi section) | on the reader | on the reader |
 | 7. Settings | restore a settings backup | — | — |
+| Last. Sync with BookOrbit (optional) | over Wi-Fi | over Wi-Fi | — |
 
 The flow does not write anything itself. Each button opens the same action as elsewhere in the
-window, with the same checks and the same confirmation sheet. The rules:
+window, with the same checks and the same confirmation sheet. The one exception is the optional
+BookOrbit step, which exists only here; it has its own confirmation sheet. The rules:
 
 - The steps go in order. A step is ready only when each step before it is done or skipped.
 - **The backup cannot be skipped.** **Use verified backup** counts a verified backup of this
@@ -151,6 +153,59 @@ window, with the same checks and the same confirmation sheet. The rules:
   still refused.
 - A step finishes when its action succeeds. The same action from another section, such as a font
   added in the SD card section, does not move the flow.
+
+### Sync with BookOrbit (optional)
+
+The last step makes a self-hosted [BookOrbit](https://bookorbit.app/) server the reader's book
+catalog and progress sync server. It uses only what the firmware has built in, with no plugin:
+BookOrbit's OPDS feed and its KOReader-compatible sync (KOSync). Skip it if you do not use
+BookOrbit.
+
+1. Connect to the reader in the **Wi-Fi and settings** section. The step uses the same
+   connection.
+2. Type the BookOrbit address, such as `books.example.com`. The app adds `https://` and
+   BookOrbit's paths: `/api/v1/opds` for the catalog and `/api/v1/koreader` for sync. You can
+   also paste BookOrbit's OPDS or KOReader sync URL. A plain `http://` address works for a
+   server on your network.
+3. Type two logins from BookOrbit. They are different accounts:
+   - **OPDS**: a user from BookOrbit **Settings > OPDS**.
+   - **Sync**: the user name and password from BookOrbit **Settings > KOReader**.
+4. Click **Write to reader…**. The app reads the reader's catalogs and sync settings first,
+   then shows a sheet with what it will write, including the sync server it replaces. Nothing
+   is written until you click **Write to reader** on that sheet.
+
+The app then writes:
+
+- `POST /api/opds`: a catalog named **BookOrbit** with the OPDS URL and login. It updates an entry
+  that already has that URL, or one named BookOrbit, so a second run does not add a duplicate.
+- `POST /api/settings`: `koServerUrl`, `koUsername`, `koPassword`, and `koMatchMethod` set to
+  **Binary**. BookOrbit matches books by KOReader's partial MD5 of the file. The app looks the
+  option up by name in the list the reader sends.
+
+Then it reads the catalogs and settings back and reports any value that differs. **The reader
+never sends a password back**, so the app checks that the OPDS password is saved, but it cannot
+check the sync password. When the step is done, the guided setup shows a short test on the reader:
+
+1. Open **OPDS Browser**, choose **BookOrbit**, and download a book.
+2. Open it, turn a few pages, and sync the progress: **Sync Book** in CrossInk's reader menu, or
+   **Sync Progress** in CrossPoint's **Reader Menu**.
+3. Open the book in BookOrbit. It shows the same page.
+
+The logins stay in the app's memory only. The app does not save them, and it clears the password
+fields when the write starts. Settings backups leave out the KOReader user name and password.
+
+Limits:
+
+- **The reader has one sync server.** This step replaces CrossPoint Sync or any other server.
+  Progress saved there stays there.
+- A settings backup keeps the sync server address and document matching, but not the login. A
+  settings restore from the Wi-Fi section after this step can set the old server back; its sheet
+  lists the change first. Run this step again after such a restore.
+- KOSync carries progress only. Highlights and reading sessions do not go to BookOrbit this way.
+- Rewriting a book, for example with **Optimize EPUB**, changes its file hash, so BookOrbit no
+  longer finds it. Download the original EPUB from the catalog.
+- Not yet tested on a reader. The endpoints come from the CrossInk 2.1.0 RC-2 and CrossPoint 2.1.0
+  web server documentation and source, and the step was checked against a local mock of them.
 
 ## Whole setup backup
 
@@ -533,7 +588,7 @@ Stock firmware and CrossPoint builds without this API are not supported here.
 Limits that come from CrossInk's API:
 
 - **The reader never sends Wi-Fi or KOReader passwords.** A settings backup holds network names
-  only, and a restore never writes a password. After a restore, the app lists the backed-up
+  only, leaves out the KOReader user name too, and a restore never writes a password. After a restore, the app lists the backed-up
   networks that the reader does not have, so you can add them again with **Save network…**. A
   full-flash backup still holds everything.
 - **An option is sent as its position in the reader's current list.** The font list grows with
@@ -612,7 +667,7 @@ device MAC, your Wi-Fi credentials and other settings, and may hold book data.
 
 | Crate | Role |
 | --- | --- |
-| `xteink-core` | No UI. `ports`: USB serial scan and VID/PID match. `device`: espflash session (info, read, write, device-side MD5). `backup`: manifest, verification, restore target check, flashing guard. `firmware`: OTA install. `stock`: XTEINK stock image download and app extraction. `catalog`: Inky downloads. `sdcard`: font, dictionary and sleep-image installs. `web`: CrossInk over Wi-Fi. `setup`: guided setup steps. `setup_backup`: whole-setup backup. `update`: the app's own updates. |
+| `xteink-core` | No UI. `ports`: USB serial scan and VID/PID match. `device`: espflash session (info, read, write, device-side MD5). `backup`: manifest, verification, restore target check, flashing guard. `firmware`: OTA install. `stock`: XTEINK stock image download and app extraction. `catalog`: Inky downloads. `sdcard`: font, dictionary and sleep-image installs. `web`: CrossInk over Wi-Fi. `reading_sync`: BookOrbit as the OPDS catalog and sync server. `setup`: guided setup steps. `setup_backup`: whole-setup backup. `update`: the app's own updates. |
 | `xteink-desktop` | Rune window. Device work runs on a worker thread and reports progress to the UI thread. |
 
 ## Check the UI without a device
@@ -626,7 +681,7 @@ cargo run -p xteink-desktop -- --scene detected --snap target/detected.png
 cargo run -p xteink-desktop -- --scene confirm-restore --snap target/confirm.png
 ```
 
-Scenes: `detected`, `firmware-beta`, `firmware-no-model`, `confirm-no-backup`, `firmware-no-backup`, `setup-crossink`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `backup-list`, `confirm-restore`, `wrong-device`, `no-backup`,
+Scenes: `detected`, `firmware-beta`, `firmware-no-model`, `confirm-no-backup`, `firmware-no-backup`, `setup-crossink`, `setup-reading-sync`, `confirm-reading-sync`, `reading-sync-done`, `setup-stock`, `whole-restore`, `confirm-card-restore`, `backing-up`, `backup-list`, `confirm-restore`, `wrong-device`, `no-backup`,
 `confirm-install`, `confirm-stock`, `stock-mismatch`, `confirm-full-flash`, `confirm-repartition`,
 `pick-model`, `wrong-model`, `sd-card`, `sd-card-stock`, `confirm-stock-dictionary`, `inky-catalog`, `inky-downloading`, `sd-copying`, `confirm-dictionary`, `wifi`,
 `confirm-settings-restore`, `confirm-wifi`, `update-available`, `update-check-failed`, `update-installed`, `stock-newer`.

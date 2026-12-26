@@ -1,10 +1,10 @@
 //! CrossInk's web API, reached over Wi-Fi while the reader shows File Transfer: saved Wi-Fi
-//! networks, and a backup and restore of the reader's settings. The endpoints are documented in
+//! networks, OPDS catalogs, and a backup and restore of the reader's settings. The endpoints are documented in
 //! CrossInk's `docs/webserver-endpoints.md`; the behavior below follows its 2.1.0 web server.
 //!
 //! Two limits come from the API, not from this module:
-//! - The reader never sends Wi-Fi or KOReader passwords. A backup holds network names only, and a
-//!   restore never writes a password.
+//! - The reader never sends Wi-Fi, OPDS or KOReader passwords. A backup holds network names only,
+//!   leaves out the KOReader user name too, and a restore never writes a password.
 //! - An enum setting travels as an index into the option list the reader sends now. The font
 //!   family list grows with the SD-card fonts, so an index from a backup can name another font.
 //!   A backup keeps each option's label, and a restore looks the label up again.
@@ -22,6 +22,9 @@ pub const DEFAULT_HOST: &str = "crosspoint.local";
 
 /// Settings the reader sends blank on purpose. Restoring the blank would erase the real value.
 const WRITE_ONLY: &[&str] = &["koPassword"];
+
+/// Settings that are part of a login. A backup is a file people share, so it leaves them out.
+const LOGIN: &[&str] = &["koUsername", "koPassword"];
 
 /// The reader's web server, at a host name or IP address.
 pub struct Reader {
@@ -77,6 +80,19 @@ pub struct Network {
     pub has_password: bool,
     #[serde(default)]
     pub is_last_connected: bool,
+}
+
+/// A saved OPDS catalog, as `GET /api/opds` lists it. The reader never sends the password.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpdsServer {
+    pub index: u32,
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub has_password: bool,
 }
 
 impl Reader {
@@ -144,6 +160,32 @@ impl Reader {
             .map(drop)
     }
 
+    pub fn opds_servers(&self) -> Result<Vec<OpdsServer>> {
+        serde_json::from_slice(&self.get("/api/opds")?).map_err(|e| self.bad_reply(e))
+    }
+
+    /// Adds an OPDS server, or updates the one at `index`. The reader answers 400 when its list
+    /// is full.
+    pub fn save_opds(
+        &self,
+        name: &str,
+        url: &str,
+        username: &str,
+        password: &str,
+        index: Option<u32>,
+    ) -> Result<()> {
+        let mut body = serde_json::json!({
+            "name": name,
+            "url": url,
+            "username": username,
+            "password": password,
+        });
+        if let Some(index) = index {
+            body["index"] = index.into();
+        }
+        self.post("/api/opds", &body).map(drop)
+    }
+
     fn get(&self, path: &str) -> Result<Vec<u8>> {
         self.agent
             .get(&format!("{}{path}", self.base))
@@ -195,7 +237,11 @@ impl SettingsBackup {
         Ok(SettingsBackup {
             taken_at,
             status: reader.status()?,
-            settings: reader.settings()?,
+            settings: reader
+                .settings()?
+                .into_iter()
+                .filter(|s| !LOGIN.contains(&s.key.as_str()))
+                .collect(),
             networks: reader.networks()?.into_iter().map(|n| n.ssid).collect(),
         })
     }

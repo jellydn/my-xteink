@@ -42,16 +42,32 @@ impl Choice {
     }
 
     /// Only CrossInk has the web API for Wi-Fi networks and settings. On the others, the Wi-Fi
-    /// step is done on the reader, and settings have no backup to restore.
+    /// step is done on the reader, and settings have no backup to restore. Reading sync uses the
+    /// OPDS and settings endpoints that CrossInk and CrossPoint share. It comes last, so a
+    /// settings restore cannot put an old sync server back over it.
     pub fn steps(self) -> &'static [Step] {
         use Step::*;
         match self {
             Choice::CrossInk => &[
-                Backup, Firmware, Fonts, Dictionary, SleepImage, Wifi, Settings,
+                Backup,
+                Firmware,
+                Fonts,
+                Dictionary,
+                SleepImage,
+                Wifi,
+                Settings,
+                ReadingSync,
             ],
-            Choice::CrossPoint | Choice::Stock => {
-                &[Backup, Firmware, Fonts, Dictionary, SleepImage, Wifi]
-            }
+            Choice::CrossPoint => &[
+                Backup,
+                Firmware,
+                Fonts,
+                Dictionary,
+                SleepImage,
+                Wifi,
+                ReadingSync,
+            ],
+            Choice::Stock => &[Backup, Firmware, Fonts, Dictionary, SleepImage, Wifi],
         }
     }
 }
@@ -75,6 +91,8 @@ pub enum Step {
     SleepImage,
     Wifi,
     Settings,
+    /// Optional: a BookOrbit server as the OPDS catalog and the KOReader sync server.
+    ReadingSync,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

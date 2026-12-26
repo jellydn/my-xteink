@@ -20,6 +20,7 @@ use xteink_core::catalog::{self, Collection, Package};
 use xteink_core::device::{Device, DeviceInfo, Model, Progress};
 use xteink_core::firmware::{self, Firmware, TableChoice};
 use xteink_core::ports::{self, Port};
+use xteink_core::reading_sync;
 use xteink_core::sdcard::{self, Install, Kind, Target};
 use xteink_core::setup::{self, Channel, Choice, Flow, Step};
 use xteink_core::setup_backup::{CardPlan, SetupBackup};
@@ -86,6 +87,11 @@ pub struct State {
     settings_restore: Option<(SettingsBackup, Plan)>,
     /// A Wi-Fi network change waiting for the user to confirm it.
     wifi_change: Option<WifiChange>,
+    /// The reading-sync form. The logins stay in memory only: nothing saves them, and the
+    /// password fields are cleared when the write starts.
+    sync: SyncForm,
+    /// A reading-sync write and what it changes, waiting for the user to confirm it.
+    sync_plan: Option<reading_sync::Plan>,
     /// The Firmware card's choice, channel, and the release found for them and the model it
     /// was found for. A release is for one model, so a changed model needs a new check.
     pick: Choice,
@@ -152,6 +158,14 @@ pub enum WifiChange {
     },
 }
 
+pub struct SyncForm {
+    server: TextEdit,
+    opds_user: TextEdit,
+    opds_password: TextEdit,
+    sync_user: TextEdit,
+    sync_password: TextEdit,
+}
+
 struct Busy {
     what: String,
     progress: Option<Progress>,
@@ -159,6 +173,9 @@ struct Busy {
     /// File Transfer screen for Wi-Fi jobs. Empty when nothing needs to stay connected.
     hint: &'static str,
 }
+
+/// The notice after a reading-sync write that read back as written.
+const SYNC_WRITTEN: &str = "BookOrbit written and read back. The reader never sends the sync password back, so test it on the reader as the guided setup shows.";
 
 const CABLE: &str = "Keep the cable connected until this finishes.";
 
@@ -209,6 +226,10 @@ enum Event {
     /// A settings backup and the changes it would make, ready for the confirmation sheet.
     SettingsPlanned(Result<(SettingsBackup, Plan), String>),
     SettingsRestored(Result<Restored, String>),
+    /// A reading-sync write planned against the reader, ready for the confirmation sheet.
+    SyncPlanned(Result<reading_sync::Plan, String>),
+    /// What the reader still shows differently after the reading-sync write.
+    SyncWritten(Result<Vec<String>, String>),
     /// The latest release, if newer. `true` when the user asked, so "no update" is shown too.
     UpdateChecked(bool, Result<Option<Update>, String>),
     Updated(Result<(), String>),
@@ -248,6 +269,14 @@ impl State {
             web: None,
             settings_restore: None,
             wifi_change: None,
+            sync: SyncForm {
+                server: TextEdit::default(),
+                opds_user: TextEdit::default(),
+                opds_password: TextEdit::default().secure(),
+                sync_user: TextEdit::default(),
+                sync_password: TextEdit::default().secure(),
+            },
+            sync_plan: None,
             pick: Choice::CrossInk,
             channel: Channel::Stable,
             found: None,
@@ -1041,6 +1070,19 @@ impl State {
                 }
                 self.notice = Some(restored_notice(&done));
             }
+            Event::SyncPlanned(Ok(plan)) => self.sync_plan = Some(plan),
+            Event::SyncWritten(Ok(differ)) => {
+                // Values that still differ keep the step open, so the user can try again.
+                self.notice = Some(if differ.is_empty() {
+                    self.advance(Step::ReadingSync);
+                    Notice::Ok(SYNC_WRITTEN.into())
+                } else {
+                    Notice::Error(format!(
+                        "Written, but the reader still shows: {}. Check the address and logins, then try again.",
+                        differ.join("; ")
+                    ))
+                });
+            }
             Event::Official(Ok(firmware)) => self.install = Some(firmware),
             Event::Found(choice, channel, model, Ok(found)) => {
                 // The user may have changed the choice while the check ran.
@@ -1098,6 +1140,8 @@ impl State {
             | Event::SettingsSaved(Err(e))
             | Event::SettingsPlanned(Err(e))
             | Event::SettingsRestored(Err(e))
+            | Event::SyncPlanned(Err(e))
+            | Event::SyncWritten(Err(e))
             | Event::Stock(Err(e))
             | Event::FullFlashed(Err(e))
             | Event::Updated(Err(e)) => {
