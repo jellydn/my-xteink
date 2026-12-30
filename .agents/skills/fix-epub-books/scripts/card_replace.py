@@ -131,9 +131,13 @@ def main():
 
     os.makedirs(os.path.join(args.backup, 'cache'), exist_ok=True)
     for fixed, card_path, target, folder, same in plan:
-        shutil.copy2(target, os.path.join(args.backup, os.path.basename(target)))
-        if folder:
-            shutil.copytree(folder, os.path.join(args.backup, 'cache', os.path.basename(folder)), dirs_exist_ok=True)
+        # A second run must not overwrite the first backup with an already-fixed file.
+        backup = os.path.join(args.backup, os.path.basename(target))
+        if not os.path.exists(backup):
+            shutil.copy2(target, backup)
+        cache_backup = os.path.join(args.backup, 'cache', os.path.basename(folder)) if folder else None
+        if folder and not os.path.exists(cache_backup):
+            shutil.copytree(folder, cache_backup)
         copy_checked(fixed, target)
         if folder:
             prune(folder, same)
