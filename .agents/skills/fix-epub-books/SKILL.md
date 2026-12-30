@@ -48,6 +48,12 @@ family folder off the card; if the card is away, download the same pack from Cro
 catalog (`FONT_DOWNLOAD_BASE_URL` in `src/activities/settings/FontDownloadActivity.h`, then
 `fonts.json`) and check its `size` and `crc32`.
 
+**Recommended reader fonts: Merriweather and Bitter** (Bitter is the Google Fonts release, built at
+weight 500), both 16 pt with Justify and Extra Paragraph Spacing. Check and render every book with
+both. Neither has box-drawing lines, ○, ●, ∘, ™, Δ (U+0394) or ⇒; only Bitter has ≡. Both have
+•, –, |, +, -, `, →, ∆ (U+2206), ×, ·, =, ≈ and ■. A book in Japanese needs a CJK font, such as
+Noto Sans JP, set for that book.
+
 1. **Download.** `bookorbit_download.py OUT_DIR --last-id N` saves every primary EPUB as
    `<book id>-<file name>` and writes `library.json`
    (all books with their formats and BookOrbit file paths). It reports books without an EPUB:
