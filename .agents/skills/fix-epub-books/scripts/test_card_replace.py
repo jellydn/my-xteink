@@ -47,6 +47,7 @@ class LegacyCacheRetryTest(unittest.TestCase):
         write_epub(self.fixed, '<p>new</p>')  # same spine, so the position is kept
         # A legacy folder: its name is not the hash of the book's current path.
         self.cache = os.path.join(self.card, '.crosspoint', 'epub_1')
+        self.current = os.path.join(self.card, '.crosspoint', f"epub_{card_replace.fnv1a64('/Books/book.epub')}")
         os.makedirs(os.path.join(self.cache, 'sections'))
         for name, data in {'book.bin': book_bin(TITLE), 'img_0.bmp': b'stale', 'progress.bin': b'p'}.items():
             with open(os.path.join(self.cache, name), 'wb') as f:
@@ -80,6 +81,26 @@ class LegacyCacheRetryTest(unittest.TestCase):
             self.run_script()
         self.run_script()  # the card now holds the fixed file, so the spines match
         self.assertEqual(os.listdir(self.cache), [])
+
+    def test_empty_record_is_a_reset(self):
+        pending = os.path.join(self.backup, 'pending-reset', os.path.basename(self.current))
+        os.makedirs(os.path.dirname(pending))
+        open(pending, 'w').close()
+        self.run_script()
+        self.assertEqual(os.listdir(self.cache), [])
+
+    def test_retry_prunes_the_current_folder_when_crossink_made_one(self):
+        def failing_copy(src, dst):
+            raise OSError('card removed')
+
+        with mock.patch.object(card_replace, 'copy_checked', failing_copy), self.assertRaises(OSError):
+            self.run_script()
+        os.makedirs(self.current)  # the book was opened on the reader before the retry
+        for name in ('img_0.bmp', 'progress.bin'):
+            with open(os.path.join(self.current, name), 'wb') as f:
+                f.write(b'x')
+        self.run_script()
+        self.assertEqual(os.listdir(self.current), ['progress.bin'])
 
 
 if __name__ == '__main__':

@@ -64,8 +64,23 @@ def resolve(from_name, href):
 
 
 def opf_tags(opf_text, local):
-    """(tag, prefix) for each start tag with this local name, such as `item` or `opf:item`."""
-    return [(m.group(0), m.group(1)) for m in re.finditer(r'<((?:[\w.-]+:)?)' + local + r'\b[^>]*>', opf_text)]
+    """(tag, prefix, end offset) for each start tag with this local name, such as `item` or
+    `opf:item`, outside XML comments."""
+    comments = [m.span() for m in re.finditer(r'<!--.*?-->', opf_text, re.S)]
+    found = []
+    for m in re.finditer(r'<((?:[\w.-]+:)?)' + local + r'\b[^>]*>', opf_text):
+        if any(a <= m.start() < b for a, b in comments):
+            continue
+        # The end of the element: after its end tag, when it is written as <item ...></item>.
+        close = re.compile(r'\s*</' + re.escape(m.group(1) + local) + r'\s*>').match(opf_text, m.end())
+        found.append((m.group(0), m.group(1), close.end() if close and not m.group(0).endswith('/>') else m.end()))
+    return found
+
+
+def ns_decl(tag, prefix):
+    """The xmlns declaration for `prefix` on this start tag, or '' when the tag has none."""
+    m = prefix and re.search(r'\sxmlns:' + re.escape(prefix[:-1]) + r'\s*=\s*(["\']).*?\1', tag)
+    return m.group(0) if m else ''
 
 
 def unused(make, taken):
@@ -98,7 +113,7 @@ def split_at_toc(files, opf_name, opf_text, manifest, toc_names, taken_paths, st
     `taken_paths` holds every ZIP path, so a new part never replaces an existing file.
     Returns the new OPF text."""
     opf_dir = posixpath.dirname(opf_name) or '.'
-    item_tags = {attr(tag, 'id'): (tag, prefix) for tag, prefix in opf_tags(opf_text, 'item')}
+    item_ids = {attr(tag, 'id') for tag, _, _ in opf_tags(opf_text, 'item')}
     targets = collections.defaultdict(list)
     for name in toc_names:
         for href, frag in re.findall(r'(?:src|href)="([^"#]+)#([^"]+)"', files[name]):
@@ -108,7 +123,7 @@ def split_at_toc(files, opf_name, opf_text, manifest, toc_names, taken_paths, st
     new_items = {}
     for path, ids in targets.items():
         # A split needs a manifest item to add its new parts after.
-        if path not in files or manifest.get(path) not in item_tags or len(set(ids)) < 2:
+        if path not in files or manifest.get(path) not in item_ids or len(set(ids)) < 2:
             continue
         t = files[path]
         body = re.search(r'<body\b[^>]*>', t)
@@ -159,20 +174,21 @@ def split_at_toc(files, opf_name, opf_text, manifest, toc_names, taken_paths, st
             return m.group(0)
         files[name] = re.sub(r'\b(href|src)="([^"#:]*)#([^"]+)"', fix, files[name])
 
-    taken_ids = set(item_tags)
+    taken_ids = set(item_ids)
     for path, extra in new_items.items():
         item_id = manifest[path]
-        item, prefix = item_tags[item_id]
+        item, prefix, end = next(t for t in opf_tags(opf_text, 'item') if attr(t[0], 'id') == item_id)
         media = attr(item, 'media-type')
         new_ids = [unused(lambda k: f'{item_id}_ch{n + 1:02d}' + (f'_{k}' if k else ''), taken_ids)
                    for n in range(len(extra))]
         add_items = ''.join(f'\n    <{prefix}item id="{i}" href="{urllib.parse.quote(posixpath.relpath(p, opf_dir))}" '
-                            f'media-type="{media}"/>' for i, p in zip(new_ids, extra))
-        opf_text = opf_text.replace(item, item + add_items, 1)
-        ref = next(((tag, p) for tag, p in opf_tags(opf_text, 'itemref') if attr(tag, 'idref') == item_id), None)
+                            f'media-type="{media}"{ns_decl(item, prefix)}/>' for i, p in zip(new_ids, extra))
+        opf_text = opf_text[:end] + add_items + opf_text[end:]
+        ref = next((t for t in opf_tags(opf_text, 'itemref') if attr(t[0], 'idref') == item_id), None)
         if ref:
-            refs = ''.join(f'\n    <{ref[1]}itemref idref="{i}"/>' for i in new_ids)
-            opf_text = opf_text.replace(ref[0], ref[0] + refs, 1)
+            ref_tag, ref_prefix, ref_end = ref
+            refs = ''.join(f'\n    <{ref_prefix}itemref idref="{i}"{ns_decl(ref_tag, ref_prefix)}/>' for i in new_ids)
+            opf_text = opf_text[:ref_end] + refs + opf_text[ref_end:]
     return opf_text
 
 

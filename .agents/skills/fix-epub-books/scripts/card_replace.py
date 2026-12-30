@@ -103,7 +103,7 @@ def read_pending(path):
     if not os.path.exists(path):
         return None
     with open(path) as f:
-        lines = f.read().splitlines() + ['', '']
+        lines = [*f.read().splitlines(), '', '', '']  # an empty record means a reset
     return lines[1] or None, lines[2] != 'keep'
 
 
@@ -178,8 +178,15 @@ def main(argv=None):
         earlier_reset = earlier is not None and earlier[1]
         same = not earlier_reset and None not in old and spine(fixed) == old
         # An unfinished run may have removed book.bin, which the legacy lookup needs.
+        # CrossInk reads the current folder when it exists, so it always comes first.
+        current = os.path.join(args.card, '.crosspoint', f'epub_{fnv1a64(card_path)}')
         recorded = earlier and earlier[0] and os.path.join(args.card, '.crosspoint', os.path.basename(earlier[0]))
-        folder = recorded if recorded and os.path.isdir(recorded) else cache_dir(args.card, card_path, target)
+        if os.path.isdir(current):
+            folder = current
+        elif recorded and os.path.isdir(recorded):
+            folder = recorded
+        else:
+            folder = cache_dir(args.card, card_path, target)
         plan.append((fixed, card_path, target, folder, same, pending))
         position = 'kept' if same else ('reset (an earlier reset did not finish)' if earlier_reset
                                         else 'reset (reading order changed)')
@@ -196,9 +203,11 @@ def main(argv=None):
         # Once the fixed file is on the card, its spine equals the fixed one, and a failed prune
         # may have removed book.bin, so a retry needs this record to find the folder and to
         # know whether to reset the position.
+        # It is replaced in one step, because a partial record would read as a reset.
         os.makedirs(os.path.dirname(pending), exist_ok=True)
-        with open(pending, 'w') as f:
+        with open(pending + '.tmp', 'w') as f:
             f.write(f"{card_path}\n{os.path.basename(folder) if folder else ''}\n{'keep' if same else 'reset'}\n")
+        os.replace(pending + '.tmp', pending)
         copy_checked(fixed, target)
         if folder:
             prune(folder, same)
