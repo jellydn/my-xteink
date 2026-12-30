@@ -39,21 +39,35 @@ CJK findings come from the simulator. Re-check on other firmware.
 
 Scripts are in `scripts/`; each one prints its usage when read.
 
+**Use the reader's own settings for every check and render.** Font, size, alignment and paragraph
+spacing change where lines and pages break, and a font that lacks a glyph draws ◆. Ask the user
+for them, or read them from the mounted card: `/.crosspoint/crossink-settings.json` holds
+`sdFontFamilyName`, `fontSize`, `paragraphAlignment` and `extraParagraphSpacing`, and the font
+packs are in `/.fonts/<family>/`. A book can override the font in its own cache folder. Copy the
+family folder off the card; if the card is away, download the same pack from CrossInk's font
+catalog (`FONT_DOWNLOAD_BASE_URL` in `src/activities/settings/FontDownloadActivity.h`, then
+`fonts.json`) and check its `size` and `crc32`.
+
 1. **Download.** `bookorbit_download.py OUT_DIR --last-id N` saves every primary EPUB as
    `<book id>-<file name>` and writes `library.json`
    (all books with their formats and BookOrbit file paths). It reports books without an EPUB:
    CrossInk reads only EPUB, XTC and TXT, so MOBI, AZW and PDF-only books cannot be opened.
    N is the highest book id (in the book's BookOrbit URL); without it the walk stops at the
    first gap of 25 ids and warns. For books on the card, copy them from the mounted card instead.
-2. **Check.** `check_books.py --font A.otf --font B.otf *.epub` (repeat `--font` for each font file) prints one row per book:
+2. **Check.** `check_books.py --font FONT_DIR/Family_16.cpfont *.epub` prints one row per book.
+   Pass the reader's `.cpfont` at its size; repeat `--font` for each font file:
    - `pdf` ≥ 0.15: a PDF conversion. Every printed line became a paragraph. Real EPUBs score
      below 0.10, conversions 0.20 to 0.30.
    - `big_png` > 0: PNGs wider than 480 or taller than 800. Large PNGs can render blank or striped with no
      error in the log. Not all do, so confirm in step 3.
    - `cjk` > 0: Japanese, Chinese or Korean text. The built-in fonts have none of it, so the
-     reader shows ◆ boxes. `missing` counts characters the `--font` files lack.
+     reader shows ◆ boxes.
+   - `missing` > 0: visible characters the `--font` files lack, such as box-drawing lines in code
+     or ○ bullets; the reader draws them as ◆. `missing_sample` in `--json` lists them.
    - `scanned`: pages that are photos. Too small to read and not fixable here.
-3. **Confirm in the simulator.** `render_book.sh EPUB OUT_DIR 40 5` saves a screenshot of every
+3. **Confirm in the simulator.** `FONT_DIR=... FONT_SIZE=16 ALIGN=justify EXTRA_SPACING=1
+   render_book.sh EPUB OUT_DIR 40 5` (or `SETTINGS_JSON=CARD/.crosspoint/crossink-settings.json`
+   with `FONT_DIR`) saves a screenshot of every
    fifth page in `sheet.png`; look at it with view_media. For `big_png` books,
    `image_test_book.py IN.epub TEST.epub` makes a book of the largest PNGs, one per page,
    captioned with names; render it with `render_book.sh TEST.epub OUT 12 1`. Fix only what is

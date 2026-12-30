@@ -2,7 +2,7 @@
 
 Columns: pdf (share of sentences cut across paragraphs; 0.15 or more is a PDF conversion),
 big_png (PNGs larger than 480x800), cjk (Japanese/Chinese characters, which the built-in fonts
-cannot show), missing (of those, characters the --font files lack), scanned (pages that are
+cannot show), missing (characters the --font files lack, of all text when a font is given), scanned (pages that are
 images with almost no text), drm (encryption other than font obfuscation).
 
 usage: python3 -I check_books.py [--font FONT]... [--json OUT.json] EPUB...
@@ -13,7 +13,9 @@ import io
 import json
 import os
 import re
+import struct
 import sys
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -21,6 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fix_paragraphs import PDF_CUT_THRESHOLD, P_RE, cut_sentence_share, text_of  # noqa: E402
 
 CJK = ((0x3000, 0x30FF), (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0xFF00, 0xFFEF), (0xAC00, 0xD7AF))
+# Glyphs CrossInk draws itself when a font lacks them (syntheticGlyph in EpdFontData.h).
+SYNTHETIC = (0x2588, 0x25A0, 0x0393, 0x03B5, 0x03C9, 0x02BB, 0x2018)
 FONT_OBFUSCATION = ('http://www.idpf.org/2008/embedding', 'http://ns.adobe.com/pdf/enc#RC')
 
 
@@ -29,13 +33,34 @@ def is_cjk(c):
     return any(a <= o <= b for a, b in CJK)
 
 
+def cpfont_codepoints(path):
+    """Code points of the regular style of a CrossInk .cpfont: a 32-byte header, one 32-byte TOC
+    entry per style, then each style's intervals as (first, last, offset) u32 triples."""
+    with open(path, 'rb') as f:
+        head = f.read(64)
+        if not head.startswith(b'CPFONT'):
+            raise SystemExit(f'not a .cpfont: {path}')
+        _, count, _, _, _, _, _, _, _, _, _, offset, _ = struct.unpack_from('<B3xIIBhhHHBBBII', head, 32)
+        f.seek(offset)
+        data = f.read(12 * count)
+    points = set()
+    for first, last, _ in struct.iter_unpack('<III', data):
+        points.update(range(first, last + 1))
+    return points
+
+
 def font_codepoints(paths):
+    """Code points that any of the fonts covers. A .cpfont is read directly, because it is what
+    the reader draws with; other fonts need fontTools."""
     if not paths:
         return None
-    from fontTools.ttLib import TTFont
-    points = set()
+    points = set(SYNTHETIC)
     for p in paths:
-        points |= set(TTFont(p, fontNumber=0).getBestCmap())
+        if p.lower().endswith('.cpfont'):
+            points |= cpfont_codepoints(p)
+        else:
+            from fontTools.ttLib import TTFont
+            points |= set(TTFont(p, fontNumber=0).getBestCmap())
     return points
 
 
@@ -67,7 +92,9 @@ def check(path, fonts):
         images += len(re.findall(r'<img\b|<image\b', t))
     body = ''.join(text)
     cjk = [c for c in body if is_cjk(c)]
-    missing = sorted({c for c in cjk if ord(c) not in fonts}) if fonts is not None else None
+    # Spaces, controls and invisible format characters (soft hyphen, zero-width space) draw nothing.
+    missing = sorted({c for c in body if ord(c) not in fonts and unicodedata.category(c)[0] not in 'ZC'}) \
+        if fonts is not None else None
     drm = False
     if 'META-INF/encryption.xml' in names:
         root = ET.fromstring(z.read('META-INF/encryption.xml'))
