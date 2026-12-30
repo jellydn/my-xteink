@@ -9,8 +9,9 @@ For each book this script:
 3. removes cached layouts, images and the chapter index (book.bin), which CrossInk rebuilds on the
    next open, and keeps reading stats, sync state, dictionary history and per-book settings.
    When the fixed book has the same reading order (spine), it also keeps the reading position;
-   otherwise it removes it, so the book opens at the start. A reset that did not finish is
-   recorded in BACKUP_DIR/pending-reset/ and done on the next run,
+   otherwise it removes it, so the book opens at the start. Before it writes, it records the
+   cache folder and the position choice in BACKUP_DIR/pending-reset/, so a run that did not
+   finish is completed the same way on the next run, even after book.bin is gone,
 4. removes the macOS ._ files that the copy created.
 --font copies an SD-card font family folder to /.fonts/ the same way.
 
@@ -96,6 +97,16 @@ def cache_dir(card, card_path, old_file):
     return hits[0] if len(hits) == 1 else None
 
 
+def read_pending(path):
+    """(cache folder name or None, reset position) from an unfinished run's record, or None.
+    A record with one line comes from an older version, which wrote it only for a reset."""
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        lines = [*f.read().splitlines(), '', '', '']  # an empty record means a reset
+    return lines[1] or None, lines[2] != 'keep'
+
+
 def prune(folder, keep_position):
     keep = KEEP_ALWAYS + (KEEP_SAME_SPINE if keep_position else ())
     for entry in os.listdir(folder):
@@ -143,14 +154,14 @@ def backup_once(src, dst):
     os.rename(tmp, dst)
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('card')
     ap.add_argument('backup')
     ap.add_argument('--font')
     ap.add_argument('--yes', action='store_true')
     ap.add_argument('pairs', nargs='*')
-    args = ap.parse_intermixed_args()
+    args = ap.parse_intermixed_args(argv)
     if len(args.pairs) % 2:
         raise SystemExit('give FIXED.epub /path/on/card.epub pairs')
     books = list(zip(args.pairs[::2], args.pairs[1::2]))
@@ -162,11 +173,22 @@ def main():
         if not os.path.isfile(target):
             raise SystemExit(f'not on the card: {card_path}')
         pending = os.path.join(args.backup, 'pending-reset', f'epub_{fnv1a64(card_path)}')
+        earlier = read_pending(pending)
         old = spine(target)
-        same = not os.path.exists(pending) and None not in old and spine(fixed) == old
-        folder = cache_dir(args.card, card_path, target)
+        earlier_reset = earlier is not None and earlier[1]
+        same = not earlier_reset and None not in old and spine(fixed) == old
+        # An unfinished run may have removed book.bin, which the legacy lookup needs.
+        # CrossInk reads the current folder when it exists, so it always comes first.
+        current = os.path.join(args.card, '.crosspoint', f'epub_{fnv1a64(card_path)}')
+        recorded = earlier and earlier[0] and os.path.join(args.card, '.crosspoint', os.path.basename(earlier[0]))
+        if os.path.isdir(current):
+            folder = current
+        elif recorded and os.path.isdir(recorded):
+            folder = recorded
+        else:
+            folder = cache_dir(args.card, card_path, target)
         plan.append((fixed, card_path, target, folder, same, pending))
-        position = 'kept' if same else ('reset (an earlier reset did not finish)' if os.path.exists(pending)
+        position = 'kept' if same else ('reset (an earlier reset did not finish)' if earlier_reset
                                         else 'reset (reading order changed)')
         print(f"replace {card_path}\n   with {fixed}\n   cache {folder or 'none'}; position {position}")
     if args.font:
@@ -178,12 +200,14 @@ def main():
         backup_once(target, os.path.join(args.backup, 'books', card_path.lstrip('/')))
         if folder:
             backup_once(folder, os.path.join(args.backup, 'cache', os.path.basename(folder)))
-        if not same:
-            # Once the fixed file is on the card, its spine equals the fixed one, so a retry
-            # after a failed prune would keep the old position without this record.
-            os.makedirs(os.path.dirname(pending), exist_ok=True)
-            with open(pending, 'w') as f:
-                f.write(card_path + '\n')
+        # Once the fixed file is on the card, its spine equals the fixed one, and a failed prune
+        # may have removed book.bin, so a retry needs this record to find the folder and to
+        # know whether to reset the position.
+        # It is replaced in one step, because a partial record would read as a reset.
+        os.makedirs(os.path.dirname(pending), exist_ok=True)
+        with open(pending + '.tmp', 'w') as f:
+            f.write(f"{card_path}\n{os.path.basename(folder) if folder else ''}\n{'keep' if same else 'reset'}\n")
+        os.replace(pending + '.tmp', pending)
         copy_checked(fixed, target)
         if folder:
             prune(folder, same)
