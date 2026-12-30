@@ -1,7 +1,10 @@
 """run: python3 -I -m unittest discover -s .agents/skills/fix-epub-books/scripts"""
+import collections
+import re
 import unittest
+import urllib.parse
 
-from fix_paragraphs import cut_sentence_share
+from fix_paragraphs import cut_sentence_share, resolve, split_at_toc
 
 OPEN = 'We spent most of the first year building the'  # a prose line that a page break cut
 
@@ -39,6 +42,46 @@ class CutSentenceShareTest(unittest.TestCase):
     def test_no_pairs(self):
         self.assertEqual(cut_sentence_share([]), 0.0)
         self.assertEqual(cut_sentence_share([OPEN]), 0.0)
+
+
+def chapter(*ids):
+    body = ''.join(f'<h2 id="{i}">Part {i}</h2><p>Text of part {i}.</p>' for i in ids)
+    return f'<html><head></head><body>{body}</body></html>'
+
+
+def split(chapter_name, opf_text):
+    """Split `chapter_name` at two TOC targets; returns (files, new OPF text)."""
+    href = urllib.parse.quote(chapter_name.split('/', 1)[1])
+    files = {chapter_name: chapter('a', 'b'),
+             'OEBPS/toc.ncx': f'<navMap><content src="{href}#a"/><content src="{href}#b"/></navMap>'}
+    opf = split_at_toc(files, 'OEBPS/content.opf', opf_text, {chapter_name: 'c1'}, ['OEBPS/toc.ncx'],
+                       set(files), collections.Counter())
+    return files, opf
+
+
+def opf(prefix, href):
+    p = f'{prefix}:' if prefix else ''
+    return (f'<{p}package><{p}manifest><{p}item id="c1" href="{href}" media-type="application/xhtml+xml"/>'
+            f'</{p}manifest><{p}spine><{p}itemref idref="c1"/></{p}spine></{p}package>')
+
+
+class SplitAtTocTest(unittest.TestCase):
+    def test_links_to_a_split_part_encode_percent_in_its_name(self):
+        files, _ = split('OEBPS/ch%41.xhtml', opf('', 'ch%2541.xhtml'))
+        links = re.findall(r'src="([^"#]+)#b"', files['OEBPS/toc.ncx'])
+        self.assertEqual([resolve('OEBPS/toc.ncx', h) for h in links], ['OEBPS/ch%41_ch01.xhtml'])
+        self.assertIn('OEBPS/ch%41_ch01.xhtml', files)
+
+    def test_prefixed_package_gets_manifest_and_spine_entries(self):
+        files, opf_text = split('OEBPS/ch.xhtml', opf('opf', 'ch.xhtml'))
+        self.assertIn('OEBPS/ch_ch01.xhtml', files)
+        self.assertIn('<opf:item id="c1_ch01" href="ch_ch01.xhtml" media-type="application/xhtml+xml"/>', opf_text)
+        self.assertIn('<opf:itemref idref="c1"/>\n    <opf:itemref idref="c1_ch01"/>', opf_text)
+
+    def test_no_split_without_a_manifest_item(self):
+        files, opf_text = split('OEBPS/ch.xhtml', '<package><manifest/><spine/></package>')
+        self.assertEqual(sorted(files), ['OEBPS/ch.xhtml', 'OEBPS/toc.ncx'])
+        self.assertEqual(opf_text, '<package><manifest/><spine/></package>')
 
 
 if __name__ == '__main__':

@@ -63,6 +63,11 @@ def resolve(from_name, href):
     return posixpath.normpath(posixpath.join(posixpath.dirname(from_name), urllib.parse.unquote(href)))
 
 
+def opf_tags(opf_text, local):
+    """(tag, prefix) for each start tag with this local name, such as `item` or `opf:item`."""
+    return [(m.group(0), m.group(1)) for m in re.finditer(r'<((?:[\w.-]+:)?)' + local + r'\b[^>]*>', opf_text)]
+
+
 def unused(make, taken):
     """The first make(0), make(1), ... that is not in `taken`; it is added to `taken`."""
     k = 0
@@ -93,6 +98,7 @@ def split_at_toc(files, opf_name, opf_text, manifest, toc_names, taken_paths, st
     `taken_paths` holds every ZIP path, so a new part never replaces an existing file.
     Returns the new OPF text."""
     opf_dir = posixpath.dirname(opf_name) or '.'
+    item_tags = {attr(tag, 'id'): (tag, prefix) for tag, prefix in opf_tags(opf_text, 'item')}
     targets = collections.defaultdict(list)
     for name in toc_names:
         for href, frag in re.findall(r'(?:src|href)="([^"#]+)#([^"]+)"', files[name]):
@@ -101,7 +107,8 @@ def split_at_toc(files, opf_name, opf_text, manifest, toc_names, taken_paths, st
     source_of = {}  # new part path -> the file it was cut from
     new_items = {}
     for path, ids in targets.items():
-        if path not in files or path not in manifest or len(set(ids)) < 2:
+        # A split needs a manifest item to add its new parts after.
+        if path not in files or manifest.get(path) not in item_tags or len(set(ids)) < 2:
             continue
         t = files[path]
         body = re.search(r'<body\b[^>]*>', t)
@@ -147,27 +154,25 @@ def split_at_toc(files, opf_name, opf_text, manifest, toc_names, taken_paths, st
             path = resolve(name, target) if target else source_of.get(name, name)
             new = moved.get((path, frag))
             if new and new != (path if target else name):
-                return f'{attr_name}="{rel(name, new)}#{frag}"'
+                # `new` is a ZIP path, so encode it: a % in a file name must stay a literal %.
+                return f'{attr_name}="{urllib.parse.quote(rel(name, new))}#{frag}"'
             return m.group(0)
         files[name] = re.sub(r'\b(href|src)="([^"#:]*)#([^"]+)"', fix, files[name])
 
-    item_tags = re.findall(r'<item\b[^>]*>', opf_text)
-    taken_ids = {attr(tag, 'id') for tag in item_tags}
+    taken_ids = set(item_tags)
     for path, extra in new_items.items():
         item_id = manifest[path]
-        item = next((tag for tag in item_tags if attr(tag, 'id') == item_id), None)
-        if not item:
-            continue
+        item, prefix = item_tags[item_id]
         media = attr(item, 'media-type')
         new_ids = [unused(lambda k: f'{item_id}_ch{n + 1:02d}' + (f'_{k}' if k else ''), taken_ids)
                    for n in range(len(extra))]
-        add_items = ''.join(f'\n    <item id="{i}" href="{urllib.parse.quote(posixpath.relpath(p, opf_dir))}" '
+        add_items = ''.join(f'\n    <{prefix}item id="{i}" href="{urllib.parse.quote(posixpath.relpath(p, opf_dir))}" '
                             f'media-type="{media}"/>' for i, p in zip(new_ids, extra))
         opf_text = opf_text.replace(item, item + add_items, 1)
-        ref = next((tag for tag in re.findall(r'<itemref\b[^>]*>', opf_text) if attr(tag, 'idref') == item_id), None)
+        ref = next(((tag, p) for tag, p in opf_tags(opf_text, 'itemref') if attr(tag, 'idref') == item_id), None)
         if ref:
-            refs = ''.join(f'\n    <itemref idref="{i}"/>' for i in new_ids)
-            opf_text = opf_text.replace(ref, ref + refs, 1)
+            refs = ''.join(f'\n    <{ref[1]}itemref idref="{i}"/>' for i in new_ids)
+            opf_text = opf_text.replace(ref[0], ref[0] + refs, 1)
     return opf_text
 
 
