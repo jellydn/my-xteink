@@ -73,9 +73,9 @@ Supported readers and firmware. Results apply to the one reader that was tested:
 |---|---|
 | Getting started | [Setup checklist](docs/getting-started.md) |
 | Firmware | [Comparison](docs/firmware-comparison.md) · [Flashing and recovery](docs/flashing-and-recovery.md) · [Ghosting](docs/ghosting.md) |
-| Reading | [Book management](docs/book-management.md) · [Typography](docs/fonts-and-typography.md) · [Reading workflow](docs/reading-workflow.md) · [Amazon-independent reading](docs/amazon-free-reading.md) |
+| Reading | [Reading workflow](docs/reading-workflow.md) · [Recommended reading settings](docs/fonts-and-settings.md#recommended-reading-settings) · [Book management](docs/book-management.md) · [Typography](docs/fonts-and-typography.md) · [Amazon-independent reading](docs/amazon-free-reading.md) |
 | Configuration | [Portable configs](configs/README.md) |
-| Experiments | [CrossInk RC-2 install](experiments/x4c-crossink-rc2-install.md) · [Stock round trip](experiments/x4c-stock-roundtrip.md) · [Stock full flash](experiments/x4c-stock-fullflash.md) · [SD-card installs](experiments/x4c-sd-card-installs.md) · [Guided setup](experiments/x4c-guided-setup.md) · [Battery](experiments/battery-life.md) · [Performance](experiments/reading-performance.md) · [Device comparison](experiments/device-comparison.md) |
+| Experiments | [CrossInk RC-2 install](experiments/x4c-crossink-rc2-install.md) · [Stock round trip](experiments/x4c-stock-roundtrip.md) · [Stock full flash](experiments/x4c-stock-fullflash.md) · [SD-card installs](experiments/x4c-sd-card-installs.md) · [Guided setup](experiments/x4c-guided-setup.md) · [Book fixes and typography](experiments/x4c-book-fixes-and-typography.md) · [Battery](experiments/battery-life.md) · [Performance](experiments/reading-performance.md) · [Device comparison](experiments/device-comparison.md) |
 | Resources | [Firmware](resources/firmware.md) · [Community](resources/community.md) · [Kindle firmware](resources/kindle-firmware.md) · [Toolbox](docs/toolbox.md) |
 | Journal | [Getting started — 2026-12-13](journal/2026-12-13-getting-started.md) |
 | Automation | [Scripts](scripts/README.md) · [Desktop app: detect, back up, restore, install](docs/desktop-app.md) · One-line app install: `curl -fsSL https://raw.githubusercontent.com/jellydn/my-xteink/main/install.sh \| bash` |
@@ -90,10 +90,27 @@ Supported readers and firmware. Results apply to the one reader that was tested:
 - [x] Publish backup utilities: XTEINK Desktop [v0.1.0](https://github.com/jellydn/my-xteink/releases/tag/v0.1.0) with the one-line installer.
 - [x] Test CrossInk and stock firmware installs, SD-card installs and the guided CrossInk setup on the X4 Classic.
 - [x] XTEINK Desktop 0.2.0: app icon, self-update, progress for **Add SD card**.
+- [x] XTEINK Desktop [0.2.1](https://github.com/jellydn/my-xteink/releases/tag/v0.2.1): download
+  stable or beta firmware from the Firmware card. The stock download is tested on the X4 Classic
+  ([record](experiments/x4c-stock-fullflash.md)).
+- [x] XTEINK Desktop [0.2.5](https://github.com/jellydn/my-xteink/releases/tag/v0.2.5): a notice
+  when XTEINK publishes a newer stock version. Checked in the app's `stock-newer` scene.
+- [x] XTEINK Desktop [0.2.6](https://github.com/jellydn/my-xteink/releases/tag/v0.2.6): BookOrbit as
+  the OPDS catalog and KOSync server. Tested on the X4 Classic on 2026-12-26
+  ([record](docs/desktop-app.md#sync-with-bookorbit-optional)).
+- [x] XTEINK Desktop [0.2.7](https://github.com/jellydn/my-xteink/releases/tag/v0.2.7): font
+  families from ebook-fonts releases. Checked in the app's scenes; no reader test recorded.
+- [x] The [fix-epub-books](.agents/skills/fix-epub-books/SKILL.md) agent skill: find and fix books
+  that CrossInk shows badly, then replace them on the card and in BookOrbit. Tested in the CrossInk
+  simulator and on the X4 Classic's card ([record](experiments/x4c-book-fixes-and-typography.md)).
+- [x] Test typography: Merriweather and Bitter GF at 16 pt, and Noto Sans JP for Japanese books, are
+  the owner's [recommended reading settings](docs/fonts-and-settings.md#recommended-reading-settings).
+  Tested in the CrossInk RC-2 simulator ([record](experiments/x4c-book-fixes-and-typography.md)).
 - [ ] Test the guided CrossPoint and stock flows on a reader.
 - [ ] Test the app on an X4 and an X4 Pro.
-- [ ] Test typography, battery and reading performance.
-- [ ] Publish reproducible reader configurations.
+- [ ] Test battery and reading performance.
+- [ ] Publish reproducible reader configurations. The recommended settings are documented, but no
+  exported configuration in [configs/](configs/README.md) is validated yet.
 - [ ] Build a documentation website and contribute upstream.
 
 ## Contributing
