@@ -167,7 +167,7 @@ def cut_sentence_share(paragraphs):
         if len(a) < 30 or INDEX_LIKE.search(a) or INDEX_LIKE.search(b):
             continue
         prose += 1
-        if a[-1] not in END and re.match(r'[a-z]{2,} ', b) and ' ' in a[-25:] and len(b.split()) >= 2:
+        if a[-1] not in END and re.match(r'[a-z]{2,} ', b) and ' ' in a[-25:]:
             cut += 1
     return cut / max(prose, 1)
 
