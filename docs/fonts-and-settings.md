@@ -1,5 +1,37 @@
 # Top three X4C reading fonts and settings
 
+## Recommended reading settings
+
+These are the owner's settings for the X4 Classic on CrossInk 2.1.0 RC-2. They were checked in the
+CrossInk RC-2 simulator on 22 books ([record](../experiments/x4c-book-fixes-and-typography.md)):
+
+| Setting | Value |
+| --- | --- |
+| Font | **Merriweather** or **Bitter GF**, from **Download Fonts** on the reader |
+| Size | 16 pt |
+| Paragraph alignment | Justify |
+| Extra paragraph spacing | On |
+| Japanese books | **Noto Sans JP** 16 pt, set for that book only; build it with [fix-epub-books](../.agents/skills/fix-epub-books/SKILL.md) |
+
+Bitter GF is the Google Fonts build of Bitter in CrossInk's font catalog, at weight 500. It is a
+different file from the built-in Bitter and from NV Bitter in ebook-fonts.
+
+What to expect:
+
+- **Symbols that the font lacks show as ◆.** Neither font has box-drawing lines (├ │ └ ─), ○, ●,
+  ∘, ™, Δ or ⇒, and Merriweather also lacks ≡. They occur in some technical books, mostly in code
+  and bullet lists. CrossInk does not take them from another font. The built-in Bitter lacks them
+  too.
+- **Neither font has Japanese, Chinese or Korean.** Set Noto Sans JP on each Japanese book; the
+  reader keeps a font for each book.
+- **Justify stretches headings and table-of-contents lines** too, and leaves wide gaps between
+  words. **Book's style** alignment follows the book's CSS and avoids this.
+- Bitter fits a little more text on a page than Merriweather at the same size.
+
+## Earlier research
+
+This research came before the test above; use it to try other fonts.
+
 Evidence comes from the firmware authors, not guesswork: CrossInk ships
 **Bitter** and **Lexend Deca** on X4 Classic and says the medium weight of
 Bitter was chosen specifically for e-ink rendering; CrossPoint's font catalogue
