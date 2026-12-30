@@ -1,0 +1,37 @@
+name: Skills
+
+# Runs the fix-epub-books skill's unit tests. They use only the Python standard library.
+
+on:
+  pull_request:
+    paths:
+      - '.agents/skills/fix-epub-books/**'
+      - '.github/workflows/skills.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - '.agents/skills/fix-epub-books/**'
+      - '.github/workflows/skills.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  fix-epub-books:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Compile the scripts
+        run: python -I -m py_compile .agents/skills/fix-epub-books/scripts/*.py
+
+      - name: Run the unit tests
+        run: python -I -m unittest discover -s .agents/skills/fix-epub-books/scripts -v
