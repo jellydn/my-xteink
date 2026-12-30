@@ -3,12 +3,14 @@
 CrossInk keys a book's cache folder by its path (/.crosspoint/epub_<FNV-1a 64 of the path>) and
 keeps rendered images there, so a fixed file at the same path still shows the old broken images.
 For each book this script:
-1. backs up the card's file and cache folder to BACKUP_DIR,
+1. backs up the card's file to BACKUP_DIR/books/<path on card> and its cache folder to
+   BACKUP_DIR/cache/, once: a later run keeps the first backup,
 2. copies the fixed file to a temporary name, checks its MD5, and renames it over the old one,
-3. removes cached layouts and images, and keeps reading stats, sync state, dictionary history and
-   per-book settings. When the fixed book has the same reading order (spine), it also keeps the
-   chapter index (book.bin) and the reading position; otherwise it removes them, so the book
-   opens at the start,
+3. removes cached layouts, images and the chapter index (book.bin), which CrossInk rebuilds on the
+   next open, and keeps reading stats, sync state, dictionary history and per-book settings.
+   When the fixed book has the same reading order (spine), it also keeps the reading position;
+   otherwise it removes it, so the book opens at the start. A reset that did not finish is
+   recorded in BACKUP_DIR/pending-reset/ and done on the next run,
 4. removes the macOS ._ files that the copy created.
 --font copies an SD-card font family folder to /.fonts/ the same way.
 
@@ -20,13 +22,15 @@ usage: python3 -I card_replace.py CARD BACKUP_DIR [--font FAMILY_DIR] [--yes] [F
 import argparse
 import hashlib
 import os
-import re
 import shutil
+import struct
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
 
-KEEP_ALWAYS = ('stats_', 'sync.bin', 'dictionary_history.txt', 'reader_settings.bin')
-KEEP_SAME_SPINE = ('book.bin', 'progress')
+KEEP_ALWAYS = ('stats_', 'stats.bin', 'sync.bin', 'dictionary_history.txt', 'reader_settings.bin')
+KEEP_SAME_SPINE = ('progress',)
+BOOK_CACHE_MAGIC = 0x425843FF  # CrossInk BookMetadataCache.cpp
 
 
 def md5(path):
@@ -44,35 +48,51 @@ def fnv1a64(text):
     return h
 
 
-def opf(path):
+def package(path):
+    """The parsed OPF package document of an EPUB."""
     z = zipfile.ZipFile(path)
-    name = re.search(r'full-path="([^"]+)"', z.read('META-INF/container.xml').decode()).group(1)
-    return z.read(name).decode('utf8', 'replace')
+    rootfile = ET.fromstring(z.read('META-INF/container.xml')).find('.//{*}rootfile')
+    return ET.fromstring(z.read(rootfile.get('full-path')))
 
 
 def spine(path):
-    text = opf(path)
-    hrefs = dict(re.findall(r'<item\b[^>]*\bid="([^"]+)"[^>]*\bhref="([^"]+)"', text))
-    return [hrefs.get(i) for i in re.findall(r'<itemref[^>]*idref="([^"]+)"', text)]
+    """Manifest hrefs in reading order; None for an itemref that names no manifest item."""
+    pkg = package(path)
+    hrefs = {i.get('id'): i.get('href') for i in pkg.iterfind('{*}manifest/{*}item')}
+    return [hrefs.get(r.get('idref')) for r in pkg.iterfind('{*}spine/{*}itemref')]
 
 
 def title(path):
-    m = re.search(r'<dc:title[^>]*>([^<]+)<', opf(path))
-    return m.group(1).strip() if m else None
+    t = package(path).find('{*}metadata/{*}title')
+    return t.text.strip() if t is not None and t.text else None
+
+
+def book_bin_title(path):
+    """The title stored in a CrossInk book.bin, or None when the header is not one we know."""
+    with open(path, 'rb') as f:
+        head = f.read(4096)
+    # Header: magic u32, version u8, LUT offset u32, spine count u16, toc count u16, then the
+    # title as a u32 length and its bytes.
+    if len(head) < 17 or struct.unpack_from('<I', head)[0] != BOOK_CACHE_MAGIC:
+        return None
+    length = struct.unpack_from('<I', head, 13)[0]
+    if 17 + length > len(head):
+        return None
+    return head[17:17 + length].decode('utf8', 'replace').strip()
 
 
 def cache_dir(card, card_path, old_file):
-    """The folder CrossInk uses now, or else one legacy folder whose index names the same title."""
-    folder = os.path.join(card, '.crosspoint', f'epub_{fnv1a64(card_path)}')
+    """The folder CrossInk uses now, or else the one legacy folder whose index has exactly this title."""
+    root = os.path.join(card, '.crosspoint')
+    folder = os.path.join(root, f'epub_{fnv1a64(card_path)}')
     if os.path.isdir(folder):
         return folder
     name = title(old_file)
-    if not name:
+    if not name or not os.path.isdir(root):
         return None
-    root = os.path.join(card, '.crosspoint')
     hits = [os.path.join(root, d) for d in os.listdir(root)
             if d.startswith('epub_') and os.path.isfile(os.path.join(root, d, 'book.bin'))
-            and name.encode() in open(os.path.join(root, d, 'book.bin'), 'rb').read(4096)]
+            and book_bin_title(os.path.join(root, d, 'book.bin')) == name]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -103,6 +123,26 @@ def copy_checked(src, dst):
     remove_appledouble(dst)
 
 
+def backup_once(src, dst):
+    """Copy a file or folder to dst unless dst exists. The copy goes to a temporary name first,
+    so an interrupted copy never looks like a finished backup."""
+    if os.path.exists(dst):
+        return
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = dst + '.partial'
+    if os.path.isdir(tmp):
+        shutil.rmtree(tmp)
+    elif os.path.exists(tmp):
+        os.remove(tmp)
+    if os.path.isdir(src):
+        shutil.copytree(src, tmp)
+    else:
+        shutil.copy2(src, tmp)
+        if md5(tmp) != md5(src):
+            raise SystemExit(f'backup check failed: {dst}')
+    os.rename(tmp, dst)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('card')
@@ -110,37 +150,45 @@ def main():
     ap.add_argument('--font')
     ap.add_argument('--yes', action='store_true')
     ap.add_argument('pairs', nargs='*')
-    args = ap.parse_args()
+    args = ap.parse_intermixed_args()
     if len(args.pairs) % 2:
         raise SystemExit('give FIXED.epub /path/on/card.epub pairs')
     books = list(zip(args.pairs[::2], args.pairs[1::2]))
 
     plan = []
     for fixed, card_path in books:
+        card_path = '/' + card_path.lstrip('/')  # CrossInk keys its cache by the absolute path
         target = os.path.join(args.card, card_path.lstrip('/'))
         if not os.path.isfile(target):
             raise SystemExit(f'not on the card: {card_path}')
-        same = spine(fixed) == spine(target)
-        plan.append((fixed, card_path, target, cache_dir(args.card, card_path, target), same))
-        print(f"replace {card_path}\n   with {fixed}\n   cache {plan[-1][3] or 'none'}; "
-              f"position {'kept' if same else 'reset (reading order changed)'}")
+        pending = os.path.join(args.backup, 'pending-reset', f'epub_{fnv1a64(card_path)}')
+        old = spine(target)
+        same = not os.path.exists(pending) and None not in old and spine(fixed) == old
+        folder = cache_dir(args.card, card_path, target)
+        plan.append((fixed, card_path, target, folder, same, pending))
+        position = 'kept' if same else ('reset (an earlier reset did not finish)' if os.path.exists(pending)
+                                        else 'reset (reading order changed)')
+        print(f"replace {card_path}\n   with {fixed}\n   cache {folder or 'none'}; position {position}")
     if args.font:
         print(f'copy font {args.font} -> /.fonts/{os.path.basename(args.font.rstrip("/"))}/')
     if not args.yes and input('Type yes to write to the card: ').strip() != 'yes':
         raise SystemExit('nothing written')
 
-    os.makedirs(os.path.join(args.backup, 'cache'), exist_ok=True)
-    for fixed, card_path, target, folder, same in plan:
-        # A second run must not overwrite the first backup with an already-fixed file.
-        backup = os.path.join(args.backup, os.path.basename(target))
-        if not os.path.exists(backup):
-            shutil.copy2(target, backup)
-        cache_backup = os.path.join(args.backup, 'cache', os.path.basename(folder)) if folder else None
-        if folder and not os.path.exists(cache_backup):
-            shutil.copytree(folder, cache_backup)
+    for fixed, card_path, target, folder, same, pending in plan:
+        backup_once(target, os.path.join(args.backup, 'books', card_path.lstrip('/')))
+        if folder:
+            backup_once(folder, os.path.join(args.backup, 'cache', os.path.basename(folder)))
+        if not same:
+            # Once the fixed file is on the card, its spine equals the fixed one, so a retry
+            # after a failed prune would keep the old position without this record.
+            os.makedirs(os.path.dirname(pending), exist_ok=True)
+            with open(pending, 'w') as f:
+                f.write(card_path + '\n')
         copy_checked(fixed, target)
         if folder:
             prune(folder, same)
+        if os.path.exists(pending):
+            os.remove(pending)
         print('ok', md5(target), card_path)
     if args.font:
         family = os.path.basename(args.font.rstrip('/'))

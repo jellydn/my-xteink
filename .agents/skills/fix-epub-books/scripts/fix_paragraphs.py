@@ -8,8 +8,11 @@ Exit code 2: the book is not a PDF conversion; no OUT is written.
 import collections
 import html
 import json
+import posixpath
 import re
 import sys
+import urllib.parse
+import xml.etree.ElementTree as ET
 import zipfile
 
 END = '.!?:;"”’)]…'
@@ -49,6 +52,26 @@ VOID = {'img', 'br', 'hr', 'meta', 'link', 'input', 'col', 'area', 'wbr', 'sourc
 TAG_RE = re.compile(r'<(/?)([A-Za-z][\w:.-]*)[^>]*?(/?)>')
 
 
+def attr(tag, name):
+    """An attribute of one start tag, with either quote style."""
+    m = re.search(r'\b' + name + r'\s*=\s*(["\'])(.*?)\1', tag)
+    return m.group(2) if m else None
+
+
+def resolve(from_name, href):
+    """The ZIP path that a relative link in the ZIP entry `from_name` points to."""
+    return posixpath.normpath(posixpath.join(posixpath.dirname(from_name), urllib.parse.unquote(href)))
+
+
+def unused(make, taken):
+    """The first make(0), make(1), ... that is not in `taken`; it is added to `taken`."""
+    k = 0
+    while (name := make(k)) in taken:
+        k += 1
+    taken.add(name)
+    return name
+
+
 def top_level_starts(xhtml, body_start, body_end):
     """Offsets where a direct child element of <body> starts."""
     depth, starts = 0, []
@@ -64,20 +87,21 @@ def top_level_starts(xhtml, body_start, body_end):
     return starts
 
 
-def split_at_toc(files, opf_name, opf_text, toc_names, stats):
+def split_at_toc(files, opf_name, opf_text, manifest, toc_names, taken_paths, stats):
     """Split each chapter file that holds several table-of-contents targets into one file per
-    target, so the reader gets one chapter per entry. Returns the new OPF text."""
-    base = opf_name.rsplit('/', 1)[0] + '/' if '/' in opf_name else ''
+    target, so the reader gets one chapter per entry. `manifest` maps ZIP paths to manifest ids;
+    `taken_paths` holds every ZIP path, so a new part never replaces an existing file.
+    Returns the new OPF text."""
+    opf_dir = posixpath.dirname(opf_name) or '.'
     targets = collections.defaultdict(list)
     for name in toc_names:
-        for href in re.findall(r'(?:src|href)="([^"#]+)#([^"]+)"', files[name]):
-            path = re.sub(r'[^/]+/\.\./', '', (name.rsplit('/', 1)[0] + '/' if '/' in name else '') + href[0])
-            targets[path].append(href[1])
+        for href, frag in re.findall(r'(?:src|href)="([^"#]+)#([^"]+)"', files[name]):
+            targets[resolve(name, href)].append(frag)
     moved = {}  # (old path, id) -> new path
     source_of = {}  # new part path -> the file it was cut from
     new_items = {}
     for path, ids in targets.items():
-        if path not in files or len(set(ids)) < 2:
+        if path not in files or path not in manifest or len(set(ids)) < 2:
             continue
         t = files[path]
         body = re.search(r'<body\b[^>]*>', t)
@@ -99,7 +123,8 @@ def split_at_toc(files, opf_name, opf_text, toc_names, stats):
         stem, ext = path.rsplit('.', 1)
         parts = []
         for n, (a, b) in enumerate(zip(bounds, bounds[1:])):
-            part_path = path if n == 0 else f'{stem}_ch{n:02d}.{ext}'
+            part_path = path if n == 0 else unused(
+                lambda k: f'{stem}_ch{n:02d}' + (f'_{k}' if k else '') + f'.{ext}', taken_paths)
             files[part_path] = head + t[a:b] + tail
             parts.append(part_path)
             source_of[part_path] = path
@@ -117,30 +142,32 @@ def split_at_toc(files, opf_name, opf_text, toc_names, stats):
     for name in list(files):
         if not name.lower().endswith(('.html', '.xhtml', '.htm', '.ncx')):
             continue
-        folder = name.rsplit('/', 1)[0] + '/' if '/' in name else ''
         def fix(m):
-            attr, target, frag = m.group(1), m.group(2), m.group(3)
-            path = re.sub(r'[^/]+/\.\./', '', folder + target) if target else source_of.get(name, name)
+            attr_name, target, frag = m.group(1), m.group(2), m.group(3)
+            path = resolve(name, target) if target else source_of.get(name, name)
             new = moved.get((path, frag))
             if new and new != (path if target else name):
-                return f'{attr}="{rel(name, new)}#{frag}"'
+                return f'{attr_name}="{rel(name, new)}#{frag}"'
             return m.group(0)
         files[name] = re.sub(r'\b(href|src)="([^"#:]*)#([^"]+)"', fix, files[name])
 
+    item_tags = re.findall(r'<item\b[^>]*>', opf_text)
+    taken_ids = {attr(tag, 'id') for tag in item_tags}
     for path, extra in new_items.items():
-        href = path[len(base):]
-        item = re.search(r'<item\b[^>]*\bhref="' + re.escape(href) + r'"[^>]*>', opf_text)
+        item_id = manifest[path]
+        item = next((tag for tag in item_tags if attr(tag, 'id') == item_id), None)
         if not item:
             continue
-        item_id = re.search(r'\bid="([^"]+)"', item.group(0)).group(1)
-        media = re.search(r'media-type="([^"]+)"', item.group(0)).group(1)
-        add_items = ''.join(f'\n    <item id="{item_id}_ch{n + 1:02d}" href="{p[len(base):]}" media-type="{media}"/>'
-                            for n, p in enumerate(extra))
-        opf_text = opf_text.replace(item.group(0), item.group(0) + add_items, 1)
-        ref = re.search(r'<itemref\b[^>]*idref="' + re.escape(item_id) + r'"[^>]*>', opf_text)
+        media = attr(item, 'media-type')
+        new_ids = [unused(lambda k: f'{item_id}_ch{n + 1:02d}' + (f'_{k}' if k else ''), taken_ids)
+                   for n in range(len(extra))]
+        add_items = ''.join(f'\n    <item id="{i}" href="{urllib.parse.quote(posixpath.relpath(p, opf_dir))}" '
+                            f'media-type="{media}"/>' for i, p in zip(new_ids, extra))
+        opf_text = opf_text.replace(item, item + add_items, 1)
+        ref = next((tag for tag in re.findall(r'<itemref\b[^>]*>', opf_text) if attr(tag, 'idref') == item_id), None)
         if ref:
-            refs = ''.join(f'\n    <itemref idref="{item_id}_ch{n + 1:02d}"/>' for n in range(len(extra)))
-            opf_text = opf_text.replace(ref.group(0), ref.group(0) + refs, 1)
+            refs = ''.join(f'\n    <itemref idref="{i}"/>' for i in new_ids)
+            opf_text = opf_text.replace(ref, ref + refs, 1)
     return opf_text
 
 
@@ -174,15 +201,12 @@ def cut_sentence_share(paragraphs):
 
 def main(src, dst, report_path):
     zin = zipfile.ZipFile(src)
-    opf = re.search(r'full-path="([^"]+)"', zin.read('META-INF/container.xml').decode()).group(1)
+    opf = ET.fromstring(zin.read('META-INF/container.xml')).find('.//{*}rootfile').get('full-path')
     opf_text = zin.read(opf).decode('utf8', 'replace')
-    base = opf.rsplit('/', 1)[0] + '/' if '/' in opf else ''
-    items = {}
-    for tag in re.findall(r'<item\b[^>]*>', opf_text):
-        i, h = re.search(r'\bid="([^"]+)"', tag), re.search(r'\bhref="([^"]+)"', tag)
-        if i and h:
-            items[i.group(1)] = base + h.group(1)
-    spine = [items[i] for i in re.findall(r'<itemref[^>]*idref="([^"]+)"', opf_text) if i in items]
+    pkg = ET.fromstring(zin.read(opf))
+    manifest_items = list(pkg.iterfind('{*}manifest/{*}item'))
+    items = {i.get('id'): resolve(opf, i.get('href')) for i in manifest_items if i.get('id') and i.get('href')}
+    spine = [items[r.get('idref')] for r in pkg.iterfind('{*}spine/{*}itemref') if r.get('idref') in items]
 
     texts = {n: zin.read(n).decode('utf8') for n in spine if n in zin.namelist()}
     all_paras = [text_of(m.group(2)) for t in texts.values() for m in P_RE.finditer(t)]
@@ -205,8 +229,15 @@ def main(src, dst, report_path):
                and s == s.lower() and not LIST_START.match(s) and not s.startswith('_')
                and near_page_number[s] >= c / 2}
 
-    toc_ids = {f for n in zin.namelist() if n.lower().endswith(('.ncx', 'nav.xhtml', 'toc.xhtml'))
-               for f in re.findall(r'(?:src|href)="[^"#]*#([^"]+)"', zin.read(n).decode('utf8', 'replace'))}
+    def fragments(n):
+        return re.findall(r'(?:src|href)="[^"#]*#([^"]+)"', zin.read(n).decode('utf8', 'replace'))
+    toc_ids = {f for n in zin.namelist() if n.lower().endswith(('.ncx', 'nav.xhtml', 'toc.xhtml')) for f in fragments(n)}
+    # Every id that a link points to: footnotes, index entries and the table of contents.
+    linked_ids = {f for n in zin.namelist() if n.lower().endswith(('.ncx', '.html', '.xhtml', '.htm')) for f in fragments(n)}
+
+    def anchors(fragment):
+        """Empty elements that keep the linked ids of a removed fragment."""
+        return ''.join(f'<span id="{i}"></span>' for i in re.findall(r'\bid="([^"]+)"', fragment) if i in linked_ids)
     stats = collections.Counter()
     samples = []
     out_texts = {}
@@ -218,11 +249,11 @@ def main(src, dst, report_path):
             s = text_of(m.group(2))
             if not s:
                 continue
-            if re.fullmatch(r'\d{1,4}', s) or s in running:
+            holds_toc_target = any(i in toc_ids for i in re.findall(r'\bid="([^"]+)"', m.group(0)))
+            if (re.fullmatch(r'\d{1,4}', s) or s in running) and not holds_toc_target:
                 drop.add(k)
                 stats['removed_page_numbers' if s.isdigit() else 'removed_running_headers'] += 1
                 continue
-            holds_toc_target = any(i in toc_ids for i in re.findall(r'\bid="([^"]+)"', m.group(0)))
             if last_kept is not None and not holds_toc_target and '<img' not in m.group(2) \
                     and '<img' not in matches[last_kept].group(2):
                 prev_s = text_of(' '.join([matches[last_kept].group(2)] + [matches[j].group(2) for j in merge_into.get(last_kept, [])]))
@@ -240,12 +271,15 @@ def main(src, dst, report_path):
         for k, m in enumerate(matches):
             if k in drop or k in absorbed:
                 pieces.append(t[cursor:m.start()])
+                if k in drop:  # an absorbed paragraph's tag ids go into the paragraph it joins
+                    keep = anchors(m.group(0))
+                    pieces.append(f'<div>{keep}</div>' if keep else '')
                 cursor = m.end()
                 continue
             pieces.append(t[cursor:m.start()])
             inner = m.group(2).rstrip()
             for j in merge_into.get(k, []):
-                nxt = matches[j].group(2).strip()
+                nxt = anchors(matches[j].group(1)) + matches[j].group(2).strip()
                 # A line-end hyphen, possibly followed by closing tags such as </span>.
                 tail = re.search(r'([A-Za-z]+)-(\s*(?:</[^>]+>\s*)*)$', inner)
                 head = re.match(r'([a-z]+)', text_of(nxt))
@@ -263,23 +297,23 @@ def main(src, dst, report_path):
 
     # Table-of-contents documents: the NCX and the EPUB 3 nav document.
     toc_names = [n for n in zin.namelist() if n.lower().endswith('.ncx')]
-    nav = re.search(r'<item\b[^>]*properties="[^"]*\bnav\b[^"]*"[^>]*>', opf_text)
-    if nav:
-        toc_names.append(base + re.search(r'\bhref="([^"]+)"', nav.group(0)).group(1))
+    toc_names += [resolve(opf, i.get('href')) for i in manifest_items if 'nav' in (i.get('properties') or '').split()]
     for n in toc_names + [n for n in zin.namelist() if n.lower().endswith(('.html', '.xhtml', '.htm'))]:
         if n not in out_texts and n in zin.namelist():
             out_texts[n] = zin.read(n).decode('utf8', 'replace')
     # Calibre sometimes writes lang="" on <html>; use the book's declared language instead.
-    language = re.search(r'<dc:language[^>]*>([^<]+)<', opf_text)
-    if language:
+    language = pkg.find('{*}metadata/{*}language')
+    if language is not None and language.text and language.text.strip():
+        lang = html.escape(language.text.strip())
         for n, t in out_texts.items():
-            fixed = re.sub(r'(<html\b[^>]*?\b(?:xml:)?lang=)""', r'\1"' + language.group(1).strip() + '"', t, count=2)
-            fixed = re.sub(r'(<html\b[^>]*?\b(?:xml:)?lang=)""', r'\1"' + language.group(1).strip() + '"', fixed, count=1)
+            fixed = re.sub(r'(<html\b[^>]*?\b(?:xml:)?lang=)(["\'])\2', lambda m: f'{m.group(1)}"{lang}"', t, count=1)
+            fixed = re.sub(r'(<html\b[^>]*?\b(?:xml:)?lang=)(["\'])\2', lambda m: f'{m.group(1)}"{lang}"', fixed, count=1)
             if fixed != t:
                 out_texts[n] = fixed
                 stats['fixed_empty_lang'] += 1
     known = set(out_texts)
-    opf_text = split_at_toc(out_texts, opf, opf_text, [n for n in toc_names if n in out_texts], stats)
+    opf_text = split_at_toc(out_texts, opf, opf_text, {path: i for i, path in items.items()},
+                            [n for n in toc_names if n in out_texts], set(zin.namelist()) | known, stats)
 
     with zipfile.ZipFile(dst, 'w') as zout:
         zout.writestr(zipfile.ZipInfo('mimetype'), zin.read('mimetype'), compress_type=zipfile.ZIP_STORED)

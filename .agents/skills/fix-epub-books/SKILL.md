@@ -32,20 +32,23 @@ CJK findings come from the simulator. Re-check on other firmware.
 - **BookOrbit API key**, if the books come from BookOrbit. The user creates a key in BookOrbit
   under Settings > You > API keys with **Read only** access and the download permission, then
   stores it with `security add-generic-password -s bookorbit-api-key -a "$USER" -w`, which asks
-  for the key. Never ask for the key in the thread. The user sets `BOOKORBIT_URL`.
+  for the key. Never ask for the key in the thread. The user sets `BOOKORBIT_URL`, which must be
+  `https://` unless the user sets `BOOKORBIT_ALLOW_HTTP=1` for a server they trust.
 
 ## Workflow
 
 Scripts are in `scripts/`; each one prints its usage when read.
 
-1. **Download.** `bookorbit_download.py OUT_DIR` saves every primary EPUB and `library.json`
+1. **Download.** `bookorbit_download.py OUT_DIR --last-id N` saves every primary EPUB as
+   `<book id>-<file name>` and writes `library.json`
    (all books with their formats and BookOrbit file paths). It reports books without an EPUB:
    CrossInk reads only EPUB, XTC and TXT, so MOBI, AZW and PDF-only books cannot be opened.
-   For books on the card, copy them from the mounted card instead.
-2. **Check.** `check_books.py --font FONT... *.epub` prints one row per book:
+   N is the highest book id (in the book's BookOrbit URL); without it the walk stops at the
+   first gap of 25 ids and warns. For books on the card, copy them from the mounted card instead.
+2. **Check.** `check_books.py --font A.otf --font B.otf *.epub` (repeat `--font` for each font file) prints one row per book:
    - `pdf` ≥ 0.15: a PDF conversion. Every printed line became a paragraph. Real EPUBs score
      below 0.10, conversions 0.20 to 0.30.
-   - `big_png` > 0: PNGs larger than 480×800. Large PNGs can render blank or striped with no
+   - `big_png` > 0: PNGs wider than 480 or taller than 800. Large PNGs can render blank or striped with no
      error in the log. Not all do, so confirm in step 3.
    - `cjk` > 0: Japanese, Chinese or Korean text. The built-in fonts have none of it, so the
      reader shows ◆ boxes. `missing` counts characters the `--font` files lack.
@@ -75,7 +78,9 @@ Scripts are in `scripts/`; each one prints its usage when read.
    storage), find each book's path on the card, and compare its MD5 with the original so you
    replace the right file. Then run `card_replace.py CARD BACKUP_DIR [--font FAMILY_DIR] FIXED
    /path/on/card ...`. It prints the plan and asks for `yes`. Pass `--yes` only after the user
-   approved that plan. Eject the card before it is unplugged. The user then selects the font in
+   approved that plan. Backups go to `BACKUP_DIR/books/<path on card>` and
+   `BACKUP_DIR/cache/`. CrossInk rebuilds the chapter index on the next open, so a large book
+   opens slowly once. Eject the card before it is unplugged. The user then selects the font in
    the reader menu for the CJK books.
 7. **Replace in BookOrbit** after the user approves (see below).
 

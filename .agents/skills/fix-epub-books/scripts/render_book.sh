@@ -10,8 +10,8 @@
 set -eu
 EPUB=$1 OUT=$2 PAGES=${3:-40} EVERY=${4:-5} KEY=${KEY:-RIGHT}
 SIM="${CROSSINK_DIR:?set CROSSINK_DIR to the CrossInk checkout}/.pio/build/simulator/program"
-SD=$(mktemp -d)
-trap 'rm -rf "$SD"' EXIT
+SD=$(mktemp -d) SHOT=$(mktemp -d)  # SHOT: this run's screenshots only
+trap 'rm -rf "$SD" "$SHOT"' EXIT
 mkdir -p "$SD/books" "$OUT"
 cp "$EPUB" "$SD/books/"
 if [ -n "${FONT_DIR:-}" ]; then
@@ -24,12 +24,12 @@ fi
 # Home -> Browse -> books -> open the book. The first page shows about 9 s later.
 IN="2500:BACK;3500:CONFIRM;5000:CONFIRM;6000:CONFIRM"
 t=15000
-SHOTS="$((t - 200)):$OUT/p000.bmp"
+SHOTS="$((t - 200)):$SHOT/p000.bmp"
 i=1
 while [ "$i" -le "$PAGES" ]; do
   IN="$IN;$t:$KEY"
   t=$((t + 800))
-  [ $((i % EVERY)) -eq 0 ] && SHOTS="$SHOTS;$((t - 100)):$OUT/p$(printf %03d "$i").bmp"
+  [ $((i % EVERY)) -eq 0 ] && SHOTS="$SHOTS;$((t - 100)):$SHOT/p$(printf %03d "$i").bmp"
   i=$((i + 1))
 done
 
@@ -40,10 +40,12 @@ sleep $((t / 1000 + 3))
 kill "$PID" 2>/dev/null || true
 wait "$PID" 2>/dev/null || true
 
-for f in "$OUT"/p*.bmp; do
-  sips -s format png "$f" --resampleHeight "${HEIGHT:-400}" --out "${f%.bmp}.png" > /dev/null
-  rm "$f"
+set --
+for f in "$SHOT"/p*.bmp; do
+  png="$OUT/$(basename "${f%.bmp}").png"
+  sips -s format png "$f" --resampleHeight "${HEIGHT:-400}" --out "$png" > /dev/null
+  set -- "$@" "$png"
 done
-(cd "$OUT" && magick p*.png +append sheet.png)
+magick "$@" +append "$OUT/sheet.png"
 grep -h '\[ERR\]' "$OUT/sim.log" | sort | uniq -c | sort -rn | head -5 || true
 echo "$OUT/sheet.png"

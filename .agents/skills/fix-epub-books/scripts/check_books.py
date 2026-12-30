@@ -5,8 +5,8 @@ big_png (PNGs larger than 480x800), cjk (Japanese/Chinese characters, which the 
 cannot show), missing (of those, characters the --font files lack), scanned (pages that are
 images with almost no text), drm (encryption other than font obfuscation).
 
-usage: python3 -I check_books.py [--font FONT ...] [--json OUT.json] EPUB...
---font needs fontTools; big_png needs Pillow. Both are optional.
+usage: python3 -I check_books.py [--font FONT]... [--json OUT.json] EPUB...
+Repeat --font for each font file. --font needs fontTools; big_png needs Pillow. Both are optional.
 """
 import argparse
 import io
@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,7 +51,7 @@ def big_pngs(z):
                 im = Image.open(io.BytesIO(z.read(info)))
             except Exception:
                 continue
-            n += im.width * im.height > 480 * 800
+            n += im.width > 480 or im.height > 800
     return n
 
 
@@ -69,7 +70,8 @@ def check(path, fonts):
     missing = sorted({c for c in cjk if ord(c) not in fonts}) if fonts is not None else None
     drm = False
     if 'META-INF/encryption.xml' in names:
-        algorithms = re.findall(r'Algorithm="([^"]+)"', z.read('META-INF/encryption.xml').decode('utf8', 'replace'))
+        root = ET.fromstring(z.read('META-INF/encryption.xml'))
+        algorithms = [m.get('Algorithm') for m in root.iterfind('.//{*}EncryptionMethod')]
         drm = any(a not in FONT_OBFUSCATION for a in algorithms)
     pdf = cut_sentence_share(paras)
     return {

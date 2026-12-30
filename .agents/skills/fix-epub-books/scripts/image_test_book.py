@@ -25,7 +25,7 @@ def main(src, dst, most=12):
             im = Image.open(io.BytesIO(data))
         except Exception:
             continue
-        if im.width * im.height > 480 * 800:
+        if im.width > 480 or im.height > 800:
             big.append((im.width * im.height, info.filename, data))
     big.sort(reverse=True)
     big = big[:int(most)]
