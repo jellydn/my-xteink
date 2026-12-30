@@ -10,6 +10,7 @@ reader by the agent.
 | Item | Value | Source |
 | --- | --- | --- |
 | Model | XTEINK X4 Classic | Owner |
+| Hardware revision | ESP32-S3 chip revision v0.2; board revision not known | [README](../README.md#current-setup) |
 | Firmware | CrossInk `2.1.0-4eefdc6-RC` (RC-2) | Reader |
 | Simulator | CrossInk tag `v2.1.0-rc-2` (`4eefdc6c`), PlatformIO `simulator` build on macOS | Build |
 | Skill | [fix-epub-books](../.agents/skills/fix-epub-books/SKILL.md) | This repository |

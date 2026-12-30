@@ -7,7 +7,7 @@
 # Render with the reader's own settings, because font, size and spacing change the layout:
 #   SETTINGS_JSON=/Volumes/CARD/.crosspoint/crossink-settings.json   use the reader's settings file
 #   FONT_DIR=/path/to/"Family"   copy an SD-card font family to /.fonts/ and select it
-#   FONT_SIZE=16                 point size for FONT_DIR (default 16)
+#   FONT_SIZE=16                 point size (default: the size in SETTINGS_JSON, else 16 with FONT_DIR)
 #   ALIGN=justify                justify, left, center, right or book (the book's CSS)
 #   EXTRA_SPACING=1              1 adds space between paragraphs, 0 does not
 # FONT_DIR, FONT_SIZE, ALIGN and EXTRA_SPACING override the same settings in SETTINGS_JSON.
@@ -37,10 +37,13 @@ for key, value in (("sdFontFamilyName", family), ("fontSize", size), ("paragraph
                    ("extraParagraphSpacing", spacing)):
     if value:
         settings[key] = value if key == "sdFontFamilyName" else int(value)
+# An SD font needs a size: keep the saved one, else use 16.
+if family and "fontSize" not in settings:
+    settings["fontSize"] = 16
 if settings:
     json.dump(settings, open(dst, "w"))
 ' "${SETTINGS_JSON:-}" "$SD/.crosspoint/crossink-settings.json" "${FONT_DIR:+$(basename "$FONT_DIR")}" \
-  "${FONT_DIR:+${FONT_SIZE:-16}}" "$A" "${EXTRA_SPACING:-}"
+  "${FONT_SIZE:-}" "$A" "${EXTRA_SPACING:-}"
 
 # Home -> Browse -> books -> open the book. The first page shows about 9 s later.
 IN="2500:BACK;3500:CONFIRM;5000:CONFIRM;6000:CONFIRM"
